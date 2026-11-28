@@ -1,0 +1,11 @@
+# CMake and compiler output
+build/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# Camera capture and runtime output
+frame_*.ppm
+*.part
+*.log
