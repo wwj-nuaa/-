@@ -1,0 +1,100 @@
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include "infantry_aim/armor_detector.hpp"
+#include "infantry_aim/config.hpp"
+#include "infantry_aim/gimbal_controller.hpp"
+#include "infantry_aim/hik_camera.hpp"
+#include "infantry_aim/protocol.hpp"
+#include "infantry_aim/serial_port.hpp"
+
+namespace {
+
+double steady_seconds() {
+  const auto now = std::chrono::steady_clock::now().time_since_epoch();
+  return std::chrono::duration<double>(now).count();
+}
+
+class LatestState {
+ public:
+  void set(const infantry_aim::VisionState& state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_ = state;
+  }
+
+  infantry_aim::VisionState get() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  infantry_aim::VisionState state_;
+};
+
+void receive_controller_packets(infantry_aim::SerialPort& port, LatestState& latest,
+                                std::atomic_bool& stop) {
+  infantry_aim::PacketParser parser;
+  std::array<std::uint8_t, 256> buffer{};
+  while (!stop.load()) {
+    const std::size_t count = port.read(buffer.data(), buffer.size(), 20);
+    for (std::size_t index = 0; index < count; ++index) {
+      if (const auto state = parser.push(buffer[index])) latest.set(*state);
+    }
+  }
+}
+
+int run(const std::string& configuration_path) {
+  const infantry_aim::AppConfig config = infantry_aim::load_config(configuration_path);
+  infantry_aim::SerialPort serial;
+  serial.open(config.serial.device, config.serial.baud_rate);
+  infantry_aim::HikCamera camera(config.camera);
+  camera.open();
+  std::unique_ptr<infantry_aim::ArmorDetector> detector =
+      infantry_aim::make_traditional_armor_detector(config.detector);
+  infantry_aim::GimbalController controller(config.controller);
+  LatestState latest_state;
+  std::atomic_bool stop{false};
+  std::thread receiver(receive_controller_packets, std::ref(serial), std::ref(latest_state),
+                       std::ref(stop));
+
+  try {
+    while (true) {
+      const cv::Mat image = camera.grab_bgr(100);
+      const auto detections = detector->detect(image);
+      const std::optional<infantry_aim::ArmorDetection> target =
+          detections.empty() ? std::nullopt : std::optional<infantry_aim::ArmorDetection>(detections.front());
+      const infantry_aim::AimCommand command =
+          controller.update(latest_state.get(), target, steady_seconds());
+      const std::vector<std::uint8_t> packet = infantry_aim::encode_aim_command(command);
+      serial.write_all(packet.data(), packet.size());
+    }
+  } catch (...) {
+    stop.store(true);
+    receiver.join();
+    throw;
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 3 || std::string(argv[1]) != "--config") {
+    std::cerr << "Usage: infantry_auto_aim --config configs/infantry.yaml\n";
+    return 2;
+  }
+  try {
+    return run(argv[2]);
+  } catch (const std::exception& error) {
+    std::cerr << "infantry_auto_aim: " << error.what() << '\n';
+    return 1;
+  }
+}
+

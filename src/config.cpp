@@ -1,0 +1,65 @@
+#include "infantry_aim/config.hpp"
+
+#include <stdexcept>
+
+#include <yaml-cpp/yaml.h>
+
+namespace infantry_aim {
+namespace {
+
+template <typename T>
+T require(const YAML::Node& node, const char* key) {
+  if (!node[key]) throw std::runtime_error(std::string("Missing config key: ") + key);
+  return node[key].as<T>();
+}
+
+ArmorColor parse_color(const std::string& color) {
+  if (color == "red") return ArmorColor::kRed;
+  if (color == "blue") return ArmorColor::kBlue;
+  throw std::runtime_error("detector.enemy_color must be red or blue");
+}
+
+}  // namespace
+
+AppConfig load_config(const std::string& path) {
+  const YAML::Node root = YAML::LoadFile(path);
+  AppConfig config;
+  const YAML::Node serial = root["serial"];
+  const YAML::Node camera = root["camera"];
+  const YAML::Node detector = root["detector"];
+  const YAML::Node controller = root["controller"];
+  const YAML::Node intrinsics = controller["intrinsics"];
+
+  config.serial.device = require<std::string>(serial, "device");
+  config.serial.baud_rate = require<int>(serial, "baud_rate");
+  config.camera.exposure_us = require<double>(camera, "exposure_us");
+  config.camera.gain_db = require<double>(camera, "gain_db");
+
+  config.detector.enemy_color = parse_color(require<std::string>(detector, "enemy_color"));
+  config.detector.color_threshold = require<int>(detector, "color_threshold");
+  config.detector.brightness_threshold = require<int>(detector, "brightness_threshold");
+  config.detector.min_light_aspect_ratio = require<double>(detector, "min_light_aspect_ratio");
+  config.detector.max_light_angle_deg = require<double>(detector, "max_light_angle_deg");
+  config.detector.min_light_height_px = require<double>(detector, "min_light_height_px");
+  config.detector.min_pair_ratio = require<double>(detector, "min_pair_ratio");
+  config.detector.max_pair_ratio = require<double>(detector, "max_pair_ratio");
+  config.detector.max_pair_angle_deg = require<double>(detector, "max_pair_angle_deg");
+
+  config.controller.intrinsics.fx = require<double>(intrinsics, "fx");
+  config.controller.intrinsics.fy = require<double>(intrinsics, "fy");
+  config.controller.intrinsics.cx = require<double>(intrinsics, "cx");
+  config.controller.intrinsics.cy = require<double>(intrinsics, "cy");
+  config.controller.max_yaw_rate_rad_s = require<double>(controller, "max_yaw_rate_rad_s");
+  config.controller.max_pitch_rate_rad_s = require<double>(controller, "max_pitch_rate_rad_s");
+  config.controller.lost_target_hold_s = require<double>(controller, "lost_target_hold_s");
+
+  if (config.serial.baud_rate <= 0 || config.camera.exposure_us <= 0.0 ||
+      config.controller.intrinsics.fx <= 0.0 || config.controller.intrinsics.fy <= 0.0 ||
+      config.controller.max_yaw_rate_rad_s <= 0.0 || config.controller.max_pitch_rate_rad_s <= 0.0) {
+    throw std::runtime_error("Configuration contains a non-positive hardware or controller value");
+  }
+  return config;
+}
+
+}  // namespace infantry_aim
+

@@ -1,1 +1,152 @@
-# -
+# 步兵云台姿态跟踪
+
+这是一个 Linux 下运行的 C++17 工程，用海康机器人 MVS 相机、UART 和独立装甲板检测器构成步兵云台姿态跟踪系统。程序只向电控发送云台 yaw、pitch 的相对运动角度和角速度，不包含发射、开火或射击控制。
+
+工程的层级参考了 `awakening-main` 的运行时、设备驱动和任务分层，以及 `sp_vision_25-main` 的配置、海康相机和独立测试程序组织。
+
+## 数据流
+
+```text
+电控 UART ── VisionState ──┐
+                            ├─ GimbalController ── AimCommand ── UART 电控
+海康 MVS ── BGR 图像 ── ArmorDetector ┘
+```
+
+电控数据仅在 `mode=2` 且姿态有效时用于生成有效的云台命令。模式为空闲、姿态无效或没有检测到目标时，发送四个零值角度和角速度，并把目标有效位清零。
+
+相机坐标约定为图像右侧对应正 yaw、图像上侧对应正 pitch。角度由 `atan((u-cx)/fx)` 和 `-atan((v-cy)/fy)` 计算。装机后的 yaw、pitch 符号与机械坐标系不一致时，应在电控协议适配层统一转换，保持检测器和控制器的像素坐标约定不变。
+
+## 目录和文件说明
+
+| 路径 | 功能 |
+| --- | --- |
+| [CMakeLists.txt](CMakeLists.txt) | 项目、依赖、MVS SDK 探测、库与测试目标定义 |
+| [configs/infantry.yaml](configs/infantry.yaml) | 相机、串口、检测器和控制器配置 |
+| [include/infantry_aim/types.hpp](include/infantry_aim/types.hpp) | 跨模块数据模型，包含电控状态、云台命令和装甲板观测 |
+| [include/infantry_aim/protocol.hpp](include/infantry_aim/protocol.hpp) | UART 帧格式、CRC 和流式解码器接口 |
+| [src/protocol.cpp](src/protocol.cpp) | UART 帧序列化、CRC16-CCITT 和抗粘包拆包解析 |
+| [src/serial_port.cpp](src/serial_port.cpp) | Linux termios UART 驱动，配置为 8N1、无硬件流控 |
+| [src/hik_camera.cpp](src/hik_camera.cpp) | 海康机器人 MVS 单相机取流，输出 BGR 图像 |
+| [include/infantry_aim/armor_detector.hpp](include/infantry_aim/armor_detector.hpp) | 装甲板检测器的唯一替换接口 |
+| [src/traditional_armor_detector.cpp](src/traditional_armor_detector.cpp) | 传统颜色灯条和成对几何检测器 |
+| [src/gimbal_controller.cpp](src/gimbal_controller.cpp) | 从像素中心生成 yaw、pitch 相对角度与限幅角速度 |
+| [src/config.cpp](src/config.cpp) | YAML 严格读取和配置校验 |
+| [src/main.cpp](src/main.cpp) | 应用入口，接收电控状态、取图、检测、控制和发送 |
+| [tests](tests) | 协议、UART 帧、控制器、配置、检测器和相机的独立测试程序 |
+| [diagnostics](diagnostics) | 相机帧保存回放与 UART 原始字节诊断工具 |
+
+## 模块隔离与替换检测器
+
+`armor_detector` 是独立静态库。主程序仅通过 `ArmorDetector::detect(const cv::Mat&)` 获取 `ArmorDetection` 列表，不依赖颜色分割、灯条几何或模型推理细节。
+
+替换识别算法时，新建一个实现 `ArmorDetector` 的源文件，返回像素中心、四个角点和置信度。随后在 CMake 中替换 `armor_detector` 的源文件或添加新的工厂函数。相机、UART 协议、控制器和主循环无需改动。
+
+识别的敌方颜色只在检测器配置中修改。
+
+```yaml
+detector:
+  enemy_color: red
+```
+
+可修改为 `blue`，有效值仅为 `red` 和 `blue`。控制器配置中的 `fx`、`fy`、`cx`、`cy` 必须替换为相机标定值。
+
+## UART 协议
+
+所有数值采用 IEEE-754 单精度浮点数和小端字节序。帧不依赖 UART 读取边界，接收端应像 `PacketParser` 一样按字节持续喂入。
+
+```text
++--------+--------+---------+------+---------+-------------+
+| 0xA5   | 0x5A   | version | type | payload | CRC16-CCITT |
++--------+--------+---------+------+---------+-------------+
+  1 byte   1 byte   1 byte   1 byte  1 byte      N bytes      2 bytes
+```
+
+CRC 覆盖帧头和 payload，CRC 自身不参与计算。版本固定为 `1`。
+
+### 电控到视觉，type 0x01，payload 26 字节
+
+| 偏移 | 类型 | 字段 | 说明 |
+| --- | --- | --- | --- |
+| 0 | uint8 | mode | `1` 空闲，`2` 自瞄 |
+| 1 | float32 | bullet_speed_mps | 弹速，单位 m/s |
+| 5 | float32 | quaternion_w | 云台姿态四元数 w |
+| 9 | float32 | quaternion_x | 云台姿态四元数 x |
+| 13 | float32 | quaternion_y | 云台姿态四元数 y |
+| 17 | float32 | quaternion_z | 云台姿态四元数 z |
+| 21 | uint32 | controller_time_us | 电控发送时间，单位微秒，允许自然溢出 |
+| 25 | uint8 | validity_flags | bit0 姿态有效，bit1 弹速有效 |
+
+### 视觉到电控，type 0x02，payload 17 字节
+
+| 偏移 | 类型 | 字段 | 说明 |
+| --- | --- | --- | --- |
+| 0 | float32 | yaw_relative_rad | 相对 yaw 运动角度，单位 rad |
+| 4 | float32 | pitch_relative_rad | 相对 pitch 运动角度，单位 rad |
+| 8 | float32 | yaw_velocity_rad_s | yaw 角速度，单位 rad/s |
+| 12 | float32 | pitch_velocity_rad_s | pitch 角速度，单位 rad/s |
+| 16 | uint8 | target_valid | `1` 表示目标有效，`0` 表示零命令 |
+
+弹速按协议完整接收并保留。当前工程只控制云台姿态，因此控制器不基于弹速生成弹道或发射相关行为。
+
+## Linux 配置
+
+部署基线为 Ubuntu 22.04。安装编译和运行依赖。
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake pkg-config libopencv-dev libeigen3-dev libyaml-cpp-dev python3-opencv python3-numpy python3-serial
+```
+
+安装与主机架构匹配的海康机器人 MVS Linux SDK。建议用 MVS 客户端先确认相机可枚举、能预览图像，并在运行本程序前关闭客户端。MVS 默认安装路径为 `/opt/MVS`。
+
+设置 UART 的稳定设备名。将下面三项替换为 `udevadm info -a -n /dev/ttyUSB0` 查询到的实际值。
+
+```bash
+sudo tee /etc/udev/rules.d/99-infantry-gimbal.rules >/dev/null <<'EOF'
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="YOUR_SERIAL", SYMLINK+="gimbal"
+EOF
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+sudo usermod -aG dialout "$USER"
+```
+
+重新登录后，`id -nG` 应包含 `dialout`，并确认 `/dev/gimbal` 指向预期串口。若相机 SDK 动态库不在系统链接器路径中，按 MVS 安装包说明配置动态库路径，再用 `ldd build/infantry_auto_aim` 检查没有 `not found`。
+
+## 构建和运行
+
+从仓库根目录执行。
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+将标定内参、串口路径、波特率、曝光和敌方颜色更新到 [configs/infantry.yaml](configs/infantry.yaml)，再启动。
+
+```bash
+./build/infantry_auto_aim --config configs/infantry.yaml
+```
+
+程序要求系统只连接一台可枚举的海康 USB3 Vision 或 GigE 相机。标准输出之外若出现 MVS 或 UART 异常，程序以非零状态退出，方便由 systemd 或启动脚本处理。
+
+## 模块测试和调试
+
+| 程序 | 覆盖范围 | 运行方式 |
+| --- | --- | --- |
+| `protocol_test` | 电控状态编码、分段输入、字段还原、CRC 错帧 | `./build/protocol_test` |
+| `uart_parser_test` | 视觉到电控帧长度、类型、payload 长度和 CRC | `./build/uart_parser_test` |
+| `gimbal_controller_test` | 像素到相对角度、零角速度和空闲模式禁用 | `./build/gimbal_controller_test` |
+| `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build/config_test`，从项目根目录运行 |
+| `armor_detector_test` | 合成红色双灯条图像的检测中心和置信度 | `./build/armor_detector_test` |
+| `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |
+| `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |
+| `diagnostics/replay.py` | 采集目录的顺序、分辨率、损坏帧与可视化 | `python3 diagnostics/replay.py DIR --show` |
+| `diagnostics/uart_rx.py` | 原始串口字节及收数状态 | `python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5` |
+
+先运行 `ctest` 验证纯软件模块。之后使用 `hik_camera_test` 验证 MVS 取图，用 `uart_rx.py` 验证电控是否正在发送字节，再运行主程序检查视觉到电控的 `0x02` 协议帧。
+
+### 常见问题
+
+MVS 枚举到多台相机时，断开无关设备或扩展 `HikCamera` 的设备选择配置。无法打开 `/dev/gimbal` 时，检查 udev 规则、`dialout` 组和是否有其他进程已占用端口。检测方向或角度不正确时，先核对标定内参和相机安装方向，再在检测器单测基础上录制图像离线调节 `detector` 节点。
+

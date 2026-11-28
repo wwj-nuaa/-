@@ -1,0 +1,31 @@
+# One YAML value selects the colour recognized by the independent armor_detector module.
+serial:
+  device: /dev/gimbal
+  baud_rate: 115200
+
+camera:
+  exposure_us: 3000.0
+  gain_db: 8.0
+
+detector:
+  enemy_color: red # Change to blue for blue armor plates.
+  color_threshold: 45
+  brightness_threshold: 130
+  min_light_aspect_ratio: 1.8
+  max_light_angle_deg: 35.0
+  min_light_height_px: 8.0
+  min_pair_ratio: 0.8
+  max_pair_ratio: 5.0
+  max_pair_angle_deg: 15.0
+
+controller:
+  intrinsics:
+    # Replace using the result of your camera calibration.
+    fx: 1500.0
+    fy: 1500.0
+    cx: 720.0
+    cy: 540.0
+  max_yaw_rate_rad_s: 8.0
+  max_pitch_rate_rad_s: 8.0
+  lost_target_hold_s: 0.08
+
