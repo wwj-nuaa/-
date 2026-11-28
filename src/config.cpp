@@ -27,6 +27,7 @@ AppConfig load_config(const std::string& path) {
   const YAML::Node serial = root["serial"];
   const YAML::Node camera = root["camera"];
   const YAML::Node detector = root["detector"];
+  const YAML::Node predictor = root["predictor"];
   const YAML::Node controller = root["controller"];
   const YAML::Node intrinsics = controller["intrinsics"];
 
@@ -45,6 +46,12 @@ AppConfig load_config(const std::string& path) {
   config.detector.max_pair_ratio = require<double>(detector, "max_pair_ratio");
   config.detector.max_pair_angle_deg = require<double>(detector, "max_pair_angle_deg");
 
+  config.predictor.prediction_delay_s = require<double>(predictor, "prediction_delay_s");
+  config.predictor.max_lost_s = require<double>(predictor, "max_lost_s");
+  config.predictor.alpha = require<double>(predictor, "alpha");
+  config.predictor.beta = require<double>(predictor, "beta");
+  config.predictor.max_match_distance_px = require<double>(predictor, "max_match_distance_px");
+
   config.controller.intrinsics.fx = require<double>(intrinsics, "fx");
   config.controller.intrinsics.fy = require<double>(intrinsics, "fy");
   config.controller.intrinsics.cx = require<double>(intrinsics, "cx");
@@ -55,7 +62,10 @@ AppConfig load_config(const std::string& path) {
 
   if (config.serial.baud_rate <= 0 || config.camera.exposure_us <= 0.0 ||
       config.controller.intrinsics.fx <= 0.0 || config.controller.intrinsics.fy <= 0.0 ||
-      config.controller.max_yaw_rate_rad_s <= 0.0 || config.controller.max_pitch_rate_rad_s <= 0.0) {
+      config.controller.max_yaw_rate_rad_s <= 0.0 || config.controller.max_pitch_rate_rad_s <= 0.0 ||
+      config.predictor.prediction_delay_s < 0.0 || config.predictor.max_lost_s < 0.0 ||
+      config.predictor.alpha <= 0.0 || config.predictor.alpha > 1.0 ||
+      config.predictor.beta < 0.0 || config.predictor.max_match_distance_px <= 0.0) {
     throw std::runtime_error("Configuration contains a non-positive hardware or controller value");
   }
   return config;

@@ -32,6 +32,7 @@ endif()
 
 add_library(aim_core STATIC
   src/config.cpp
+  src/armor_trajectory_predictor.cpp
   src/protocol.cpp
   src/serial_port.cpp
   src/gimbal_controller.cpp
@@ -74,6 +75,7 @@ if(INFANTRY_AIM_BUILD_TESTS)
   add_aim_test(gimbal_controller_test aim_core)
   add_aim_test(config_test aim_core)
   add_aim_test(armor_detector_test armor_detector)
+  add_aim_test(armor_trajectory_predictor_test aim_core)
   add_aim_test(uart_parser_test aim_core)
   set_tests_properties(config_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_executable(hik_camera_test tests/hik_camera_test.cpp)

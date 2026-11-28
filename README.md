@@ -9,7 +9,7 @@
 ```text
 电控 UART ── VisionState ──┐
                             ├─ GimbalController ── AimCommand ── UART 电控
-海康 MVS ── BGR 图像 ── ArmorDetector ┘
+海康 MVS ── BGR 图像 ── ArmorDetector ── ArmorTrajectoryPredictor ┘
 ```
 
 电控数据仅在 `mode=2` 且姿态有效时用于生成有效的云台命令。模式为空闲、姿态无效或没有检测到目标时，发送四个零值角度和角速度，并把目标有效位清零。
@@ -29,6 +29,7 @@
 | [src/hik_camera.cpp](src/hik_camera.cpp) | 海康机器人 MVS 单相机取流，输出 BGR 图像 |
 | [include/infantry_aim/armor_detector.hpp](include/infantry_aim/armor_detector.hpp) | 装甲板检测器的唯一替换接口 |
 | [src/traditional_armor_detector.cpp](src/traditional_armor_detector.cpp) | 传统颜色灯条和成对几何检测器 |
+| [src/armor_trajectory_predictor.cpp](src/armor_trajectory_predictor.cpp) | 图像平面 Alpha-Beta 装甲板轨迹预测器 |
 | [src/gimbal_controller.cpp](src/gimbal_controller.cpp) | 从像素中心生成 yaw、pitch 相对角度与限幅角速度 |
 | [src/config.cpp](src/config.cpp) | YAML 严格读取和配置校验 |
 | [src/main.cpp](src/main.cpp) | 应用入口，接收电控状态、取图、检测、控制和发送 |
@@ -49,6 +50,23 @@ detector:
 ```
 
 可修改为 `blue`，有效值仅为 `red` 和 `blue`。控制器配置中的 `fx`、`fy`、`cx`、`cy` 必须替换为相机标定值。
+
+## 装甲板轨迹预测
+
+检测器输出当前帧中置信度最高的装甲板观测。主程序把这个观测和取图时间传给 `ArmorTrajectoryPredictor`，再把预测结果而非当前帧观测传给 `GimbalController`。
+
+预测器在图像平面使用恒速 Alpha-Beta 滤波。它依据相邻帧的装甲板中心估计像素速度，并向前外推 `predictor.prediction_delay_s` 秒。四个角点会以相同位移平移，方便之后的位姿估计模块继续使用预测结果。
+
+```yaml
+predictor:
+  prediction_delay_s: 0.03
+  max_lost_s: 0.10
+  alpha: 1.0
+  beta: 1.0
+  max_match_distance_px: 160.0
+```
+
+`prediction_delay_s` 应覆盖相机曝光、图像传输、识别、UART 传输和电控执行的总延迟。短时丢失目标时，预测器最多按最后的恒速运动外推 `max_lost_s` 秒。超过该时间或检测中心跳变超过 `max_match_distance_px` 时，旧轨迹失效或重新初始化。
 
 ## UART 协议
 
@@ -139,6 +157,7 @@ ctest --test-dir build --output-on-failure
 | `gimbal_controller_test` | 像素到相对角度、零角速度和空闲模式禁用 | `./build/gimbal_controller_test` |
 | `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build/config_test`，从项目根目录运行 |
 | `armor_detector_test` | 合成红色双灯条图像的检测中心和置信度 | `./build/armor_detector_test` |
+| `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失和目标跳变重置 | `./build/armor_trajectory_predictor_test` |
 | `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |
 | `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |
 | `diagnostics/replay.py` | 采集目录的顺序、分辨率、损坏帧与可视化 | `python3 diagnostics/replay.py DIR --show` |

@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "infantry_aim/armor_detector.hpp"
+#include "infantry_aim/armor_trajectory_predictor.hpp"
 #include "infantry_aim/config.hpp"
 #include "infantry_aim/gimbal_controller.hpp"
 #include "infantry_aim/hik_camera.hpp"
@@ -59,6 +60,7 @@ int run(const std::string& configuration_path) {
   camera.open();
   std::unique_ptr<infantry_aim::ArmorDetector> detector =
       infantry_aim::make_traditional_armor_detector(config.detector);
+  infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
   infantry_aim::GimbalController controller(config.controller);
   LatestState latest_state;
   std::atomic_bool stop{false};
@@ -69,10 +71,18 @@ int run(const std::string& configuration_path) {
     while (true) {
       const cv::Mat image = camera.grab_bgr(100);
       const auto detections = detector->detect(image);
-      const std::optional<infantry_aim::ArmorDetection> target =
+      const std::optional<infantry_aim::ArmorDetection> measured_target =
           detections.empty() ? std::nullopt : std::optional<infantry_aim::ArmorDetection>(detections.front());
+      const infantry_aim::VisionState state = latest_state.get();
+      const double capture_time_s = steady_seconds();
+      std::optional<infantry_aim::ArmorDetection> predicted_target;
+      if (state.mode == infantry_aim::Mode::kAutoAim) {
+        predicted_target = predictor.update(measured_target, capture_time_s);
+      } else {
+        predictor.reset();
+      }
       const infantry_aim::AimCommand command =
-          controller.update(latest_state.get(), target, steady_seconds());
+          controller.update(state, predicted_target, capture_time_s);
       const std::vector<std::uint8_t> packet = infantry_aim::encode_aim_command(command);
       serial.write_all(packet.data(), packet.size());
     }

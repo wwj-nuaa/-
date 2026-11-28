@@ -38,10 +38,19 @@ struct ControllerConfig {
   double lost_target_hold_s = 0.08;
 };
 
+struct PredictorConfig {
+  double prediction_delay_s = 0.03;
+  double max_lost_s = 0.10;
+  double alpha = 1.0;
+  double beta = 1.0;
+  double max_match_distance_px = 160.0;
+};
+
 struct AppConfig {
   SerialConfig serial;
   CameraConfig camera;
   DetectorConfig detector;
+  PredictorConfig predictor;
   ControllerConfig controller;
 };
 
