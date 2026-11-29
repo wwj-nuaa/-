@@ -43,9 +43,14 @@ float read_float(const std::uint8_t* input) {
 }
 
 std::vector<std::uint8_t> frame(std::uint8_t type, const std::vector<std::uint8_t>& payload) {
-  std::vector<std::uint8_t> output{kProtocolSof0, kProtocolSof1, kProtocolVersion, type,
-                                   static_cast<std::uint8_t>(payload.size())};
-  output.insert(output.end(), payload.begin(), payload.end());
+  std::vector<std::uint8_t> output;
+  output.reserve(kHeaderSize + payload.size() + kCrcSize + kTailSize);
+  output.push_back(kProtocolSof0);
+  output.push_back(kProtocolSof1);
+  output.push_back(kProtocolVersion);
+  output.push_back(type);
+  output.push_back(static_cast<std::uint8_t>(payload.size()));
+  for (const std::uint8_t byte : payload) output.push_back(byte);
   append_u16(output, crc16_ccitt(output.data(), output.size()));
   output.push_back(kProtocolEof0);
   output.push_back(kProtocolEof1);
