@@ -148,7 +148,33 @@ ctest --test-dir build --output-on-failure
 
 程序要求系统只连接一台可枚举的海康 USB3 Vision 或 GigE 相机。标准输出之外若出现 MVS 或 UART 异常，程序以非零状态退出，方便由 systemd 或启动脚本处理。
 
-## 模块测试和调试
+## 测试和调试
+
+所有显示测试都会在图像左上角给出当前装甲板中心与视觉将发送给电控的 yaw、pitch 相对角度和角速度。绿色框表示当前帧检测结果，黄色框表示未来预测位置。窗口均可按 Esc 或 Q 退出。
+
+这些可视化测试只计算和显示 UART `0x02` 帧中会使用的控制字段，不打开串口，也不会向电控发送数据。
+
+### 有相机连接
+
+所有命令均需要已安装 MVS、只连接一台海康相机，并使用 `configs/infantry.yaml` 中的相机参数。
+
+| 程序 | 功能 | 运行方式 |
+| --- | --- | --- |
+| `camera_capture_display_test` | 捕获一张 BGR 图像并显示，任意按键关闭 | `./build/camera_capture_display_test --config configs/infantry.yaml` |
+| `camera_live_display_test` | 持续采集并播放实时图像 | `./build/camera_live_display_test --config configs/infantry.yaml` |
+| `camera_detector_test` | 用当前帧检测器框出装甲板，显示中心坐标与待发控制信息 | `./build/camera_detector_test --config configs/infantry.yaml` |
+| `camera_predictor_test` | 同时绘制当前装甲板和预测位置，控制信息基于预测位置 | `./build/camera_predictor_test --config configs/infantry.yaml` |
+
+### 无相机连接
+
+离线图片放在 [testdata/images](testdata/images)，视频可放在 `testdata/videos`，也可直接传入之后补充到 `awakening-main` 的测试视频路径。
+
+| 程序 | 功能 | 运行方式 |
+| --- | --- | --- |
+| `offline_image_detector_test` | 遍历一张图片或目录中的图片，框出当前帧装甲板并显示中心与待发控制信息。Space 或 N 切换下一张 | `./build/offline_image_detector_test --config configs/infantry.yaml testdata/images` |
+| `offline_video_predictor_test` | 播放测试视频，框出当前装甲板和未来预测位置，显示以预测位置计算的待发控制信息。Space 暂停或继续 | `./build/offline_video_predictor_test --config configs/infantry.yaml PATH_TO_AWAKENING_VIDEO` |
+
+### 自动与诊断测试
 
 | 程序 | 覆盖范围 | 运行方式 |
 | --- | --- | --- |
@@ -158,6 +184,7 @@ ctest --test-dir build --output-on-failure
 | `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build/config_test`，从项目根目录运行 |
 | `armor_detector_test` | 合成红色双灯条图像的检测中心和置信度 | `./build/armor_detector_test` |
 | `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失和目标跳变重置 | `./build/armor_trajectory_predictor_test` |
+| `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build/debug_overlay_test` |
 | `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |
 | `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |
 | `diagnostics/replay.py` | 采集目录的顺序、分辨率、损坏帧与可视化 | `python3 diagnostics/replay.py DIR --show` |

@@ -1,0 +1,56 @@
+#include <algorithm>
+#include <exception>
+#include <iostream>
+#include <memory>
+
+#include <opencv2/highgui.hpp>
+#include <opencv2/videoio.hpp>
+
+#include "infantry_aim/armor_detector.hpp"
+#include "infantry_aim/armor_trajectory_predictor.hpp"
+#include "infantry_aim/debug_overlay.hpp"
+#include "infantry_aim/gimbal_controller.hpp"
+#include "visual_test_support.hpp"
+
+int main(int argc, char** argv) {
+  try {
+    const infantry_aim::AppConfig config = visual_test::read_config(argc, argv, 4);
+    cv::VideoCapture video(argv[3]);
+    if (!video.isOpened()) throw std::runtime_error("Cannot open test video");
+    std::unique_ptr<infantry_aim::ArmorDetector> detector =
+        infantry_aim::make_traditional_armor_detector(config.detector);
+    infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
+    infantry_aim::GimbalController controller(config.controller);
+    const infantry_aim::VisionState state = visual_test::valid_auto_aim_state();
+    const double fps = video.get(cv::CAP_PROP_FPS);
+    const double fallback_frame_period_s = fps > 1.0 ? 1.0 / fps : 1.0 / 30.0;
+    std::cout << "Video prediction started. Green is current, yellow is predicted. Esc/Q exits, Space pauses.\n";
+    bool paused = false;
+    std::size_t frame_index = 0;
+    while (true) {
+      if (!paused) {
+        cv::Mat image;
+        if (!video.read(image) || image.empty()) break;
+        double timestamp_s = video.get(cv::CAP_PROP_POS_MSEC) / 1000.0;
+        if (timestamp_s <= 0.0) timestamp_s = frame_index * fallback_frame_period_s;
+        const auto current = visual_test::best_detection(*detector, image);
+        const auto predicted = predictor.update(current, timestamp_s);
+        const infantry_aim::AimCommand command = controller.update(state, predicted, timestamp_s);
+        infantry_aim::draw_debug_overlay(image, current, predicted, command);
+        infantry_aim::draw_status(image, "Offline video - Space pause, Esc/Q exit");
+        cv::imshow("Offline predicted armor detector", image);
+        ++frame_index;
+      }
+      const int delay_ms = std::max(1, static_cast<int>(fallback_frame_period_s * 1000.0));
+      const int key = cv::waitKey(paused ? 0 : delay_ms);
+      if (visual_test::exit_requested(key)) break;
+      if (key == ' ') paused = !paused;
+    }
+    cv::destroyAllWindows();
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "offline_video_predictor_test: " << error.what() << '\n';
+    return 1;
+  }
+}
+
