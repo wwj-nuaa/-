@@ -11,7 +11,7 @@ int main() {
   infantry_aim::GimbalController controller(config);
   infantry_aim::VisionState state;
   state.mode = infantry_aim::Mode::kAutoAim;
-  state.attitude_valid = true;
+  state.data_valid = true;
   infantry_aim::ArmorDetection target;
   target.center = {150.0F, 25.0F};
   const auto first = controller.update(state, target, 1.0);
@@ -23,7 +23,10 @@ int main() {
   state.mode = infantry_aim::Mode::kIdle;
   assert(!controller.update(state, target, 1.2).target_valid);
   state.mode = infantry_aim::Mode::kAutoAim;
-  state.gimbal_quaternion = {};
+  state.data_valid = false;
   assert(!controller.update(state, target, 1.3).target_valid);
+  state.data_valid = true;
+  state.gimbal_quaternion = {};
+  assert(!controller.update(state, target, 1.4).target_valid);
 }
 

@@ -11,6 +11,8 @@ namespace infantry_aim {
 
 constexpr std::uint8_t kProtocolSof0 = 0xA5;
 constexpr std::uint8_t kProtocolSof1 = 0x5A;
+constexpr std::uint8_t kProtocolEof0 = 0x0D;
+constexpr std::uint8_t kProtocolEof1 = 0x0A;
 constexpr std::uint8_t kProtocolVersion = 1;
 constexpr std::uint8_t kVisionStateMessage = 0x01;
 constexpr std::uint8_t kAimCommandMessage = 0x02;

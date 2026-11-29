@@ -30,7 +30,7 @@ AimCommand GimbalController::update(const VisionState& state,
       static_cast<double>(state.gimbal_quaternion.y) * state.gimbal_quaternion.y +
       static_cast<double>(state.gimbal_quaternion.z) * state.gimbal_quaternion.z;
   const bool quaternion_usable = std::isfinite(quaternion_norm_sq) && quaternion_norm_sq > 1e-6;
-  if (state.mode != Mode::kAutoAim || !state.attitude_valid || !quaternion_usable || !target) {
+  if (state.mode != Mode::kAutoAim || !state.data_valid || !quaternion_usable || !target) {
     if (last_target_time_s_ < 0.0 || capture_time_s - last_target_time_s_ > config_.lost_target_hold_s) {
       reset();
     }

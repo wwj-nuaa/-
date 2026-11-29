@@ -27,7 +27,7 @@ inline infantry_aim::AppConfig read_config(int argc, char** argv, int required_a
 inline infantry_aim::VisionState valid_auto_aim_state() {
   infantry_aim::VisionState state;
   state.mode = infantry_aim::Mode::kAutoAim;
-  state.attitude_valid = true;
+  state.data_valid = true;
   state.gimbal_quaternion.w = 1.0F;
   return state;
 }

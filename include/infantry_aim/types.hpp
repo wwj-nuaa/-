@@ -25,8 +25,8 @@ struct VisionState {
   float bullet_speed_mps = 0.0F;
   Quaternion gimbal_quaternion;
   std::uint32_t controller_time_us = 0;
-  bool attitude_valid = false;
-  bool bullet_speed_valid = false;
+  // True only when the controller confirms both attitude and bullet speed are valid.
+  bool data_valid = false;
 };
 
 struct AimCommand {

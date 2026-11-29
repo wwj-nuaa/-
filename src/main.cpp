@@ -69,20 +69,23 @@ int run(const std::string& configuration_path) {
 
   try {
     while (true) {
-      const cv::Mat image = camera.grab_bgr(100);
-      const auto detections = detector->detect(image);
-      const std::optional<infantry_aim::ArmorDetection> measured_target =
-          detections.empty() ? std::nullopt : std::optional<infantry_aim::ArmorDetection>(detections.front());
       const infantry_aim::VisionState state = latest_state.get();
-      const double capture_time_s = steady_seconds();
-      std::optional<infantry_aim::ArmorDetection> predicted_target;
-      if (state.mode == infantry_aim::Mode::kAutoAim) {
-        predicted_target = predictor.update(measured_target, capture_time_s);
+      infantry_aim::AimCommand command;
+      if (state.data_valid && state.mode == infantry_aim::Mode::kAutoAim) {
+        const cv::Mat image = camera.grab_bgr(100);
+        const double capture_time_s = steady_seconds();
+        const auto detections = detector->detect(image);
+        const std::optional<infantry_aim::ArmorDetection> measured_target =
+            detections.empty() ? std::nullopt :
+                                 std::optional<infantry_aim::ArmorDetection>(detections.front());
+        const std::optional<infantry_aim::ArmorDetection> predicted_target =
+            predictor.update(measured_target, capture_time_s);
+        command = controller.update(state, predicted_target, capture_time_s);
       } else {
         predictor.reset();
+        controller.reset();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
-      const infantry_aim::AimCommand command =
-          controller.update(state, predicted_target, capture_time_s);
       const std::vector<std::uint8_t> packet = infantry_aim::encode_aim_command(command);
       serial.write_all(packet.data(), packet.size());
     }

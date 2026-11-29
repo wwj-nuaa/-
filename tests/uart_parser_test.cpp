@@ -10,13 +10,15 @@ int main() {
   command.pitch_velocity_rad_s = -2.0F;
   command.target_valid = true;
   const auto packet = infantry_aim::encode_aim_command(command);
-  assert(packet.size() == 24U);
+  assert(packet.size() == 26U);
   assert(packet[0] == infantry_aim::kProtocolSof0);
   assert(packet[1] == infantry_aim::kProtocolSof1);
   assert(packet[3] == infantry_aim::kAimCommandMessage);
   assert(packet[4] == 17U);
-  assert(infantry_aim::crc16_ccitt(packet.data(), packet.size() - 2) ==
-         static_cast<std::uint16_t>(packet[packet.size() - 2] |
-                                    (static_cast<std::uint16_t>(packet.back()) << 8U)));
+  assert(packet[packet.size() - 2] == infantry_aim::kProtocolEof0);
+  assert(packet.back() == infantry_aim::kProtocolEof1);
+  assert(infantry_aim::crc16_ccitt(packet.data(), packet.size() - 4) ==
+         static_cast<std::uint16_t>(packet[packet.size() - 4] |
+                                    (static_cast<std::uint16_t>(packet[packet.size() - 3]) << 8U)));
 }
 

@@ -8,6 +8,7 @@ namespace {
 
 constexpr std::size_t kHeaderSize = 5;
 constexpr std::size_t kCrcSize = 2;
+constexpr std::size_t kTailSize = 2;
 constexpr std::size_t kVisionPayloadSize = 26;
 constexpr std::size_t kAimPayloadSize = 17;
 
@@ -46,6 +47,8 @@ std::vector<std::uint8_t> frame(std::uint8_t type, const std::vector<std::uint8_
                                    static_cast<std::uint8_t>(payload.size())};
   output.insert(output.end(), payload.begin(), payload.end());
   append_u16(output, crc16_ccitt(output.data(), output.size()));
+  output.push_back(kProtocolEof0);
+  output.push_back(kProtocolEof1);
   return output;
 }
 
@@ -73,8 +76,7 @@ std::vector<std::uint8_t> encode_vision_state(const VisionState& state) {
   append_float(payload, state.gimbal_quaternion.y);
   append_float(payload, state.gimbal_quaternion.z);
   append_u32(payload, state.controller_time_us);
-  payload.push_back((state.attitude_valid ? 0x01U : 0U) |
-                    (state.bullet_speed_valid ? 0x02U : 0U));
+  payload.push_back(state.data_valid ? 0x01U : 0x00U);
   return frame(kVisionStateMessage, payload);
 }
 
@@ -107,8 +109,8 @@ std::optional<VisionState> PacketParser::push(std::uint8_t byte) {
   frame_.push_back(byte);
   if (frame_.size() == kHeaderSize) {
     const std::size_t payload_size = frame_[4];
-    expected_size_ = kHeaderSize + payload_size + kCrcSize;
-    if (payload_size > 64 || expected_size_ < kHeaderSize + kCrcSize) reset();
+    expected_size_ = kHeaderSize + payload_size + kCrcSize + kTailSize;
+    if (payload_size > 64 || expected_size_ < kHeaderSize + kCrcSize + kTailSize) reset();
     return std::nullopt;
   }
   if (!expected_size_ || frame_.size() < expected_size_) return std::nullopt;
@@ -117,9 +119,12 @@ std::optional<VisionState> PacketParser::push(std::uint8_t byte) {
     return std::nullopt;
   }
 
-  const std::uint16_t received = static_cast<std::uint16_t>(frame_[expected_size_ - 2]) |
-                                 (static_cast<std::uint16_t>(frame_[expected_size_ - 1]) << 8U);
-  const bool valid = crc16_ccitt(frame_.data(), expected_size_ - kCrcSize) == received;
+  const std::size_t crc_offset = expected_size_ - kTailSize - kCrcSize;
+  const std::uint16_t received = static_cast<std::uint16_t>(frame_[crc_offset]) |
+                                 (static_cast<std::uint16_t>(frame_[crc_offset + 1]) << 8U);
+  const bool valid = frame_[expected_size_ - 2] == kProtocolEof0 &&
+                     frame_[expected_size_ - 1] == kProtocolEof1 &&
+                     crc16_ccitt(frame_.data(), crc_offset) == received;
   if (!valid || frame_[2] != kProtocolVersion || frame_[3] != kVisionStateMessage ||
       frame_[4] != kVisionPayloadSize) {
     reset();
@@ -131,8 +136,7 @@ std::optional<VisionState> PacketParser::push(std::uint8_t byte) {
   state.bullet_speed_mps = read_float(p + 1);
   state.gimbal_quaternion = {read_float(p + 5), read_float(p + 9), read_float(p + 13), read_float(p + 17)};
   state.controller_time_us = read_u32(p + 21);
-  state.attitude_valid = (p[25] & 0x01U) != 0;
-  state.bullet_speed_valid = (p[25] & 0x02U) != 0;
+  state.data_valid = p[25] == 0x01U;
   reset();
   return state;
 }
