@@ -2,6 +2,7 @@
 #include <iostream>
 
 #include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "infantry_aim/hik_camera.hpp"
 #include "visual_test_support.hpp"
