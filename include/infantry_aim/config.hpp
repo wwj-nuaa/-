@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "infantry_aim/types.hpp"
 
@@ -19,6 +20,21 @@ struct DetectorConfig {
   double min_pair_ratio = 0.8;
   double max_pair_ratio = 5.0;
   double max_pair_angle_deg = 15.0;
+};
+
+// Used only when a YOLO detector is selected at CMake configure time.  The
+// detector remains an independent module, so changing these values does not
+// affect camera, UART, prediction, or gimbal-control code.
+struct YoloDetectorConfig {
+  std::string model_path;
+  int input_width = 640;
+  int input_height = 640;
+  double confidence_threshold = 0.50;
+  double nms_iou_threshold = 0.45;
+  // Class IDs for the two team colours.  An empty selected list accepts every
+  // class, which is useful for a model trained only on one enemy colour.
+  std::vector<int> red_class_ids;
+  std::vector<int> blue_class_ids;
 };
 
 struct SerialConfig {
@@ -50,6 +66,7 @@ struct AppConfig {
   SerialConfig serial;
   CameraConfig camera;
   DetectorConfig detector;
+  YoloDetectorConfig yolo;
   PredictorConfig predictor;
   ControllerConfig controller;
 };

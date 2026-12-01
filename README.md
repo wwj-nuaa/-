@@ -2,7 +2,7 @@
 
 这是一个 Linux 下运行的 C++17 工程，用海康机器人 MVS 相机、UART 和独立装甲板检测器构成步兵云台姿态跟踪系统。程序只向电控发送云台 yaw、pitch 的相对运动角度和角速度，不包含发射、开火或射击控制。
 
-工程的层级参考了 `awakening-main` 的运行时、设备驱动和任务分层，以及 `sp_vision_25-main` 的配置、海康相机和独立测试程序组织。
+工程的层级参考了 `awakening-main` 的运行时、设备驱动和任务分层，以及 `sp_vision_25-main` 的配置、海康相机和独立测试程序组织。检测器重构为参考 `XTYF-AutoAim-main` 的统一接口和工厂装配方式：构建配置只选择一个后端，主流程永远只依赖 `ArmorDetector`。
 
 ## 数据流
 
@@ -27,8 +27,11 @@
 | [src/protocol.cpp](src/protocol.cpp) | UART 帧序列化、CRC16-CCITT 和抗粘包拆包解析 |
 | [src/serial_port.cpp](src/serial_port.cpp) | Linux termios UART 驱动，配置为 8N1、无硬件流控 |
 | [src/hik_camera.cpp](src/hik_camera.cpp) | 海康机器人 MVS 单相机取流，输出 BGR 图像 |
-| [include/infantry_aim/armor_detector.hpp](include/infantry_aim/armor_detector.hpp) | 装甲板检测器的唯一替换接口 |
-| [src/traditional_armor_detector.cpp](src/traditional_armor_detector.cpp) | 传统颜色灯条和成对几何检测器 |
+| [include/infantry_aim/armor_detector.hpp](include/infantry_aim/armor_detector.hpp) | 装甲板检测器的唯一替换接口和工厂入口 |
+| [src/armor_detector_factory.cpp](src/armor_detector_factory.cpp) | 按 CMake 所选后端创建检测器，不允许静默回退 |
+| [src/traditional_armor_detector.cpp](src/traditional_armor_detector.cpp) | BGR 通道差、亮度阈值、灯条和几何配对检测器，来自哨兵工程传统路线 |
+| [src/traditional_hsv_armor_detector.cpp](src/traditional_hsv_armor_detector.cpp) | HSV 色相、饱和度和值阈值、灯条和几何配对检测器，适合与 BGR 方法对比调试 |
+| [src/yolo_armor_detector.cpp](src/yolo_armor_detector.cpp) | YOLOv5/v8/v11 常规框输出的预处理、推理、NMS 与统一装甲板观测输出。可用 OpenCV-DNN 或 OpenVINO 后端 |
 | [src/armor_trajectory_predictor.cpp](src/armor_trajectory_predictor.cpp) | 图像平面 Alpha-Beta 装甲板轨迹预测器 |
 | [src/gimbal_controller.cpp](src/gimbal_controller.cpp) | 从像素中心生成 yaw、pitch 相对角度与限幅角速度 |
 | [src/config.cpp](src/config.cpp) | YAML 严格读取和配置校验 |
@@ -38,9 +41,41 @@
 
 ## 模块隔离与替换检测器
 
-`armor_detector` 是独立静态库。主程序仅通过 `ArmorDetector::detect(const cv::Mat&)` 获取 `ArmorDetection` 列表，不依赖颜色分割、灯条几何或模型推理细节。
+`armor_detector` 是独立静态库。主程序仅通过 `ArmorDetector::detect(const cv::Mat&)` 获取 `ArmorDetection` 列表，不依赖颜色分割、灯条几何或模型推理细节。`ArmorTrajectoryPredictor`、控制器、相机和 UART 都不会包含检测器实现头文件。
 
-替换识别算法时，新建一个实现 `ArmorDetector` 的源文件，返回像素中心、四个角点和置信度。随后在 CMake 中替换 `armor_detector` 的源文件或添加新的工厂函数。相机、UART 协议、控制器和主循环无需改动。
+每次切换方法必须重新执行 CMake 配置命令。这样构建产物只链接一个检测器实现，避免多个算法同时参与而造成调试结果混淆。
+
+| `INFANTRY_AIM_DETECTOR` 值 | 编译的实现 | 参考来源和适用场景 |
+| --- | --- | --- |
+| `TRADITIONAL_BGR` | `traditional_armor_detector.cpp` | `sp_vision_25-main` 与哨兵工程的颜色差分、灯条配对路线。无模型依赖，默认选项 |
+| `TRADITIONAL_HSV` | `traditional_hsv_armor_detector.cpp` | XTYF 风格传统 CV 的颜色阈值、灯条与装甲板组合路线。适合光照和色相调参对比 |
+| `YOLO_OPENCV_DNN` | `yolo_armor_detector.cpp`，OpenCV DNN | 收集参考工程中的 YOLOv5、YOLOv8、YOLO11 推理路线。使用 `.onnx` 模型 |
+| `YOLO_OPENVINO` | `yolo_armor_detector.cpp`，OpenVINO DNN 后端 | XTYF 的 OpenVINO 路线。使用 `.xml` IR 文件及同目录 `.bin`，要求系统 OpenCV 启用了 OpenVINO |
+
+例如，先清空或复用 `build` 后重新配置，再编译和运行测试。
+
+```bash
+# 默认，BGR 传统检测
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
+
+# HSV 传统检测
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_HSV
+
+# YOLO 的 ONNX / OpenCV-DNN 路线
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=YOLO_OPENCV_DNN
+
+# XTYF 对应的 OpenVINO IR 路线
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=YOLO_OPENVINO
+
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+配置输出会显示 `Armor detector selected: ...`。若拼写错误，CMake 会直接停止而不是回退到其他算法。YOLO 构建会额外要求 OpenCV 的 `dnn` 组件。`YOLO_OPENVINO` 需要发行版 OpenCV 编译时已启用 Inference Engine，否则应选择 `YOLO_OPENCV_DNN`。
 
 识别的敌方颜色只在检测器配置中修改。
 
@@ -50,6 +85,21 @@ detector:
 ```
 
 可修改为 `blue`，有效值仅为 `red` 和 `blue`。控制器配置中的 `fx`、`fy`、`cx`、`cy` 必须替换为相机标定值。
+
+YOLO 后端仍然从同一个 `detector.enemy_color` 获取敌方颜色。把训练模型中的类别号填入下方两个列表。空列表表示该颜色接收全部类别，仅适合模型本身已限定为单颜色目标。`YOLO_OPENCV_DNN` 使用 ONNX 路径，`YOLO_OPENVINO` 使用 XTYF 类似的 OpenVINO `.xml` 路径，权重 `.bin` 必须与它相邻。
+
+```yaml
+yolo:
+  model_path: models/armor.onnx
+  input_width: 640
+  input_height: 640
+  confidence_threshold: 0.50
+  nms_iou_threshold: 0.45
+  red_class_ids: [0, 1]
+  blue_class_ids: [2, 3]
+```
+
+当前通用 YOLO 适配器接受标准检测框输出：YOLOv5 的 `xywh + objectness + class scores`，或 YOLOv8/YOLO11 的 `xywh + class scores`。若使用的是带关键点或自定义角点输出的模型，应在新增的独立检测器源文件中完成解析，再把四个角点填入 `ArmorDetection`，不能修改预测或控制模块。
 
 ## 装甲板轨迹预测
 
@@ -160,7 +210,8 @@ sudo usermod -aG dialout "$USER"
 从仓库根目录执行。
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
@@ -207,7 +258,8 @@ ctest --test-dir build --output-on-failure
 | `uart_parser_test` | 视觉到电控帧长度、类型、payload 长度和 CRC | `./build/uart_parser_test` |
 | `gimbal_controller_test` | 像素到相对角度、零角速度和空闲模式禁用 | `./build/gimbal_controller_test` |
 | `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build/config_test`，从项目根目录运行 |
-| `armor_detector_test` | 合成红色双灯条图像的检测中心和置信度 | `./build/armor_detector_test` |
+| `armor_detector_test` | 传统后端下合成红色双灯条图像的检测中心和置信度。YOLO 构建下用于确认测试程序可执行，实测由离线图片和视频程序完成 | `./build/armor_detector_test` |
+| `detector_selection_test` | YAML 的 YOLO 参数与当前构建检测器标签一致，确认工厂装配选择 | `./build/detector_selection_test`，从项目根目录运行 |
 | `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失和目标跳变重置 | `./build/armor_trajectory_predictor_test` |
 | `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build/debug_overlay_test` |
 | `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |

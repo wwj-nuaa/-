@@ -18,6 +18,18 @@ detector:
   max_pair_ratio: 5.0
   max_pair_angle_deg: 15.0
 
+# Used only by YOLO_OPENCV_DNN or YOLO_OPENVINO builds.  The selected color is
+# still detector.enemy_color.  Put the trained model's red and blue class IDs
+# here.  Empty lists allow every class, useful for a single-colour model.
+yolo:
+  model_path: models/armor.onnx
+  input_width: 640
+  input_height: 640
+  confidence_threshold: 0.50
+  nms_iou_threshold: 0.45
+  red_class_ids: []
+  blue_class_ids: []
+
 predictor:
   # Time between image capture and the point at which the gimbal command acts.
   prediction_delay_s: 0.03

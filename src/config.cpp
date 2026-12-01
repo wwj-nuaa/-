@@ -27,6 +27,7 @@ AppConfig load_config(const std::string& path) {
   const YAML::Node serial = root["serial"];
   const YAML::Node camera = root["camera"];
   const YAML::Node detector = root["detector"];
+  const YAML::Node yolo = root["yolo"];
   const YAML::Node predictor = root["predictor"];
   const YAML::Node controller = root["controller"];
   const YAML::Node intrinsics = controller["intrinsics"];
@@ -45,6 +46,22 @@ AppConfig load_config(const std::string& path) {
   config.detector.min_pair_ratio = require<double>(detector, "min_pair_ratio");
   config.detector.max_pair_ratio = require<double>(detector, "max_pair_ratio");
   config.detector.max_pair_angle_deg = require<double>(detector, "max_pair_angle_deg");
+
+  // YOLO settings are intentionally optional: traditional builds must not need
+  // a model file.  A YOLO build validates model_path in its own backend.
+  if (yolo) {
+    if (yolo["model_path"]) config.yolo.model_path = yolo["model_path"].as<std::string>();
+    if (yolo["input_width"]) config.yolo.input_width = yolo["input_width"].as<int>();
+    if (yolo["input_height"]) config.yolo.input_height = yolo["input_height"].as<int>();
+    if (yolo["confidence_threshold"])
+      config.yolo.confidence_threshold = yolo["confidence_threshold"].as<double>();
+    if (yolo["nms_iou_threshold"])
+      config.yolo.nms_iou_threshold = yolo["nms_iou_threshold"].as<double>();
+    if (yolo["red_class_ids"])
+      config.yolo.red_class_ids = yolo["red_class_ids"].as<std::vector<int>>();
+    if (yolo["blue_class_ids"])
+      config.yolo.blue_class_ids = yolo["blue_class_ids"].as<std::vector<int>>();
+  }
 
   config.predictor.prediction_delay_s = require<double>(predictor, "prediction_delay_s");
   config.predictor.max_lost_s = require<double>(predictor, "max_lost_s");
@@ -65,7 +82,10 @@ AppConfig load_config(const std::string& path) {
       config.controller.max_yaw_rate_rad_s <= 0.0 || config.controller.max_pitch_rate_rad_s <= 0.0 ||
       config.predictor.prediction_delay_s < 0.0 || config.predictor.max_lost_s < 0.0 ||
       config.predictor.alpha <= 0.0 || config.predictor.alpha > 1.0 ||
-      config.predictor.beta < 0.0 || config.predictor.max_match_distance_px <= 0.0) {
+      config.predictor.beta < 0.0 || config.predictor.max_match_distance_px <= 0.0 ||
+      config.yolo.input_width <= 0 || config.yolo.input_height <= 0 ||
+      config.yolo.confidence_threshold <= 0.0 || config.yolo.confidence_threshold > 1.0 ||
+      config.yolo.nms_iou_threshold <= 0.0 || config.yolo.nms_iou_threshold > 1.0) {
     throw std::runtime_error("Configuration contains a non-positive hardware or controller value");
   }
   return config;

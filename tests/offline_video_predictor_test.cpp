@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     cv::VideoCapture video(argv[3]);
     if (!video.isOpened()) throw std::runtime_error("Cannot open test video");
     std::unique_ptr<infantry_aim::ArmorDetector> detector =
-        infantry_aim::make_traditional_armor_detector(config.detector);
+        infantry_aim::make_armor_detector(config);
     infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
     infantry_aim::GimbalController controller(config.controller);
     const infantry_aim::VisionState state = visual_test::valid_auto_aim_state();

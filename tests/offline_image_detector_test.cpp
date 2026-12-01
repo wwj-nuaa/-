@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
     const infantry_aim::AppConfig config = visual_test::read_config(argc, argv, 4);
     const auto paths = visual_test::image_paths(argv[3]);
     std::unique_ptr<infantry_aim::ArmorDetector> detector =
-        infantry_aim::make_traditional_armor_detector(config.detector);
+        infantry_aim::make_armor_detector(config);
     infantry_aim::GimbalController controller(config.controller);
     const infantry_aim::VisionState state = visual_test::valid_auto_aim_state();
     std::cout << "Loaded " << paths.size() << " image(s). Press Space/N for next, Esc/Q to exit.\n";

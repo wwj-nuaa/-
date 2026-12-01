@@ -8,8 +8,20 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(INFANTRY_AIM_BUILD_TESTS "Build module test programs" ON)
 option(INFANTRY_AIM_ENABLE_HIK "Build Hikrobot MVS camera backend" ON)
+set(INFANTRY_AIM_DETECTOR "TRADITIONAL_BGR" CACHE STRING
+    "Selected armor detector: TRADITIONAL_BGR, TRADITIONAL_HSV, YOLO_OPENCV_DNN, or YOLO_OPENVINO")
+set_property(CACHE INFANTRY_AIM_DETECTOR PROPERTY STRINGS
+             TRADITIONAL_BGR TRADITIONAL_HSV YOLO_OPENCV_DNN YOLO_OPENVINO)
+string(TOUPPER "${INFANTRY_AIM_DETECTOR}" INFANTRY_AIM_DETECTOR)
+set(INFANTRY_AIM_DETECTOR "${INFANTRY_AIM_DETECTOR}" CACHE STRING
+    "Selected armor detector: TRADITIONAL_BGR, TRADITIONAL_HSV, YOLO_OPENCV_DNN, or YOLO_OPENVINO" FORCE)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs highgui videoio)
+set(INFANTRY_AIM_OPENCV_COMPONENTS core imgproc imgcodecs highgui videoio)
+if(INFANTRY_AIM_DETECTOR STREQUAL "YOLO_OPENCV_DNN" OR
+   INFANTRY_AIM_DETECTOR STREQUAL "YOLO_OPENVINO")
+  list(APPEND INFANTRY_AIM_OPENCV_COMPONENTS dnn)
+endif()
+find_package(OpenCV REQUIRED COMPONENTS ${INFANTRY_AIM_OPENCV_COMPONENTS})
 find_package(yaml-cpp REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -41,12 +53,31 @@ target_include_directories(aim_core PUBLIC include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(aim_core PUBLIC yaml-cpp Threads::Threads ${OpenCV_LIBS})
 target_compile_options(aim_core PRIVATE -Wall -Wextra -Wpedantic)
 
-# The detector is intentionally a separate library.  Replacing it only requires
-# another implementation of infantry_aim::ArmorDetector.
-add_library(armor_detector STATIC src/traditional_armor_detector.cpp)
+# The detector is intentionally a separate library.  One implementation is
+# selected at configure time, following XTYF's Detector + factory structure.
+set(INFANTRY_AIM_DETECTOR_SOURCE)
+set(INFANTRY_AIM_DETECTOR_DEFINITION)
+if(INFANTRY_AIM_DETECTOR STREQUAL "TRADITIONAL_BGR")
+  set(INFANTRY_AIM_DETECTOR_SOURCE src/traditional_armor_detector.cpp)
+  set(INFANTRY_AIM_DETECTOR_DEFINITION INFANTRY_AIM_DETECTOR_TRADITIONAL_BGR=1)
+elseif(INFANTRY_AIM_DETECTOR STREQUAL "TRADITIONAL_HSV")
+  set(INFANTRY_AIM_DETECTOR_SOURCE src/traditional_hsv_armor_detector.cpp)
+  set(INFANTRY_AIM_DETECTOR_DEFINITION INFANTRY_AIM_DETECTOR_TRADITIONAL_HSV=1)
+elseif(INFANTRY_AIM_DETECTOR STREQUAL "YOLO_OPENCV_DNN")
+  set(INFANTRY_AIM_DETECTOR_SOURCE src/yolo_armor_detector.cpp)
+  set(INFANTRY_AIM_DETECTOR_DEFINITION INFANTRY_AIM_DETECTOR_YOLO_OPENCV_DNN=1)
+elseif(INFANTRY_AIM_DETECTOR STREQUAL "YOLO_OPENVINO")
+  set(INFANTRY_AIM_DETECTOR_SOURCE src/yolo_armor_detector.cpp)
+  set(INFANTRY_AIM_DETECTOR_DEFINITION INFANTRY_AIM_DETECTOR_YOLO_OPENVINO=1)
+else()
+  message(FATAL_ERROR "INFANTRY_AIM_DETECTOR must be TRADITIONAL_BGR, TRADITIONAL_HSV, YOLO_OPENCV_DNN, or YOLO_OPENVINO")
+endif()
+message(STATUS "Armor detector selected: ${INFANTRY_AIM_DETECTOR}")
+add_library(armor_detector STATIC src/armor_detector_factory.cpp ${INFANTRY_AIM_DETECTOR_SOURCE})
 target_include_directories(armor_detector PUBLIC include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(armor_detector PUBLIC aim_core ${OpenCV_LIBS})
 target_compile_options(armor_detector PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(armor_detector PRIVATE ${INFANTRY_AIM_DETECTOR_DEFINITION})
 
 add_library(camera_io STATIC src/hik_camera.cpp)
 target_include_directories(camera_io PUBLIC include ${OpenCV_INCLUDE_DIRS})
@@ -80,10 +111,11 @@ if(INFANTRY_AIM_BUILD_TESTS)
   add_aim_test(gimbal_controller_test aim_core)
   add_aim_test(config_test aim_core)
   add_aim_test(armor_detector_test armor_detector)
+  add_aim_test(detector_selection_test armor_detector)
   add_aim_test(armor_trajectory_predictor_test aim_core)
   add_aim_test(debug_overlay_test debug_visualization)
   add_aim_test(uart_parser_test aim_core)
-  set_tests_properties(config_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(config_test detector_selection_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_executable(hik_camera_test tests/hik_camera_test.cpp)
   target_link_libraries(hik_camera_test PRIVATE camera_io)
 

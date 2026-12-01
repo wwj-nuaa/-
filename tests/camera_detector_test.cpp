@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     infantry_aim::HikCamera camera(config.camera);
     camera.open();
     std::unique_ptr<infantry_aim::ArmorDetector> detector =
-        infantry_aim::make_traditional_armor_detector(config.detector);
+        infantry_aim::make_armor_detector(config);
     infantry_aim::GimbalController controller(config.controller);
     const infantry_aim::VisionState state = visual_test::valid_auto_aim_state();
     std::cout << "Current-frame detector started. Press Esc or Q to exit.\n";

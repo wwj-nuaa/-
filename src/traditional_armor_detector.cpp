@@ -102,7 +102,7 @@ class TraditionalArmorDetector final : public ArmorDetector {
 
 }  // namespace
 
-std::unique_ptr<ArmorDetector> make_traditional_armor_detector(const DetectorConfig& config) {
+std::unique_ptr<ArmorDetector> make_selected_traditional_bgr_detector(const DetectorConfig& config) {
   return std::make_unique<TraditionalArmorDetector>(config);
 }
 

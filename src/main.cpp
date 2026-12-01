@@ -59,7 +59,8 @@ int run(const std::string& configuration_path) {
   infantry_aim::HikCamera camera(config.camera);
   camera.open();
   std::unique_ptr<infantry_aim::ArmorDetector> detector =
-      infantry_aim::make_traditional_armor_detector(config.detector);
+      infantry_aim::make_armor_detector(config);
+  std::cout << "Armor detector: " << infantry_aim::detector_build_kind() << '\n';
   infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
   infantry_aim::GimbalController controller(config.controller);
   LatestState latest_state;
