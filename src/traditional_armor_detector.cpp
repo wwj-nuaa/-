@@ -49,7 +49,7 @@ class TraditionalArmorDetector final : public ArmorDetector {
     std::vector<LightBar> lights;
     lights.reserve(contours.size());
     for (const auto& contour : contours) {
-      if (contour.size() < 5) continue;
+      if (contour.size() < 4) continue;
       const cv::RotatedRect rectangle = cv::minAreaRect(contour);
       const float long_side = std::max(rectangle.size.height, rectangle.size.width);
       const float short_side = std::min(rectangle.size.height, rectangle.size.width);

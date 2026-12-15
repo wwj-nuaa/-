@@ -46,7 +46,7 @@ class TraditionalHsvArmorDetector final : public ArmorDetector {
     cv::findContours(colour_mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     std::vector<LightBar> lights;
     for (const auto& contour : contours) {
-      if (contour.size() < 5) continue;
+      if (contour.size() < 4) continue;
       const cv::RotatedRect rectangle = cv::minAreaRect(contour);
       const float length = std::max(rectangle.size.height, rectangle.size.width);
       const float width = std::min(rectangle.size.height, rectangle.size.width);
