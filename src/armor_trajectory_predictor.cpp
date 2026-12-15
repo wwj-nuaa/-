@@ -1,5 +1,6 @@
 #include "infantry_aim/armor_trajectory_predictor.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace infantry_aim {
@@ -21,6 +22,20 @@ std::optional<ArmorDetection> ArmorTrajectoryPredictor::predict_target() const {
       position_ + velocity_px_s_ * static_cast<float>(config_.prediction_delay_s);
   const cv::Point2f translation = future_center - latest_armor_.center;
   predicted.center = future_center;
+  for (cv::Point2f& corner : predicted.corners) corner += translation;
+  return predicted;
+}
+
+std::optional<ArmorDetection> ArmorTrajectoryPredictor::match_prediction(
+    double timestamp_s) const {
+  if (!initialized_ || !std::isfinite(timestamp_s)) return std::nullopt;
+  if (timestamp_s - last_measurement_time_s_ > config_.max_lost_s) return std::nullopt;
+  const double elapsed_s = std::max(0.0, timestamp_s - last_update_time_s_);
+  ArmorDetection predicted = latest_armor_;
+  const cv::Point2f predicted_center =
+      position_ + velocity_px_s_ * static_cast<float>(elapsed_s);
+  const cv::Point2f translation = predicted_center - latest_armor_.center;
+  predicted.center = predicted_center;
   for (cv::Point2f& corner : predicted.corners) corner += translation;
   return predicted;
 }

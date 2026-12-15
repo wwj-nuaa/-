@@ -9,10 +9,10 @@
 ```text
 电控 UART ── VisionState ──┐
                             ├─ GimbalController ── AimCommand ── UART 电控
-海康 MVS ── BGR 图像 ── ArmorDetector ── ArmorTrajectoryPredictor ┘
+海康 MVS ── BGR 图像 ── ArmorDetector ── 全部检测 ── TargetSelector ── 选中检测 ── ArmorTrajectoryPredictor ┘
 ```
 
-电控数据仅在 `mode=2` 且姿态有效时用于生成有效的云台命令。模式为空闲、姿态无效或没有检测到目标时，发送四个零值角度和角速度，并把目标有效位清零。
+电控数据仅在 `mode=2` 且姿态有效时用于生成有效的云台命令。模式为空闲、姿态无效，或预测器不再保留目标轨迹时，发送四个零值角度和角速度，并把目标有效位清零。
 
 相机坐标约定为图像右侧对应正 yaw、图像上侧对应正 pitch。角度由 `atan((u-cx)/fx)` 和 `-atan((v-cy)/fy)` 计算。装机后的 yaw、pitch 符号与机械坐标系不一致时，应在电控协议适配层统一转换，保持检测器和控制器的像素坐标约定不变。
 
@@ -21,7 +21,7 @@
 | 路径 | 功能 |
 | --- | --- |
 | [CMakeLists.txt](CMakeLists.txt) | 项目、依赖、MVS SDK 探测、库与测试目标定义 |
-| [configs/infantry.yaml](configs/infantry.yaml) | 相机、串口、检测器和控制器配置 |
+| [configs/infantry.yaml](configs/infantry.yaml) | 相机、串口、检测器、预测器、目标选择器和控制器配置 |
 | [include/infantry_aim/types.hpp](include/infantry_aim/types.hpp) | 跨模块数据模型，包含电控状态、云台命令和装甲板观测 |
 | [include/infantry_aim/protocol.hpp](include/infantry_aim/protocol.hpp) | UART 帧格式、CRC 和流式解码器接口 |
 | [src/protocol.cpp](src/protocol.cpp) | UART 帧序列化、CRC16-CCITT 和抗粘包拆包解析 |
@@ -33,6 +33,9 @@
 | [src/traditional_hsv_armor_detector.cpp](src/traditional_hsv_armor_detector.cpp) | HSV 色相、饱和度和值阈值、灯条和几何配对检测器，适合与 BGR 方法对比调试 |
 | [src/yolo_armor_detector.cpp](src/yolo_armor_detector.cpp) | YOLOv5/v8/v11 常规框输出的预处理、推理、NMS 与统一装甲板观测输出。可用 OpenCV-DNN 或 OpenVINO 后端 |
 | [src/armor_trajectory_predictor.cpp](src/armor_trajectory_predictor.cpp) | 图像平面 Alpha-Beta 装甲板轨迹预测器 |
+| [include/infantry_aim/target_selector.hpp](include/infantry_aim/target_selector.hpp) | 多目标选择器接口，定义选中检测与下游复位标志 |
+| [src/target_selector.cpp](src/target_selector.cpp) | 锁定、预测位置关联、短时丢失保持和重新捕获 |
+| [docs/target_selection_tuning.md](docs/target_selection_tuning.md) | 多目标选择的原理、参数说明和调参流程 |
 | [src/gimbal_controller.cpp](src/gimbal_controller.cpp) | 从像素中心生成 yaw、pitch 相对角度与限幅角速度 |
 | [src/config.cpp](src/config.cpp) | YAML 严格读取和配置校验 |
 | [src/main.cpp](src/main.cpp) | 应用入口，接收电控状态、取图、检测、控制和发送 |
@@ -103,7 +106,7 @@ yolo:
 
 ## 装甲板轨迹预测
 
-检测器输出当前帧中置信度最高的装甲板观测。主程序把这个观测和取图时间传给 `ArmorTrajectoryPredictor`，再把预测结果而非当前帧观测传给 `GimbalController`。
+检测器每帧输出若干装甲板观测。`TargetSelector` 从全部检测中选择当前目标，主程序把选中的观测和取图时间传给 `ArmorTrajectoryPredictor`，再把预测结果而非当前帧观测传给 `GimbalController`。
 
 预测器在图像平面使用恒速 Alpha-Beta 滤波。它依据相邻帧的装甲板中心估计像素速度，并向前外推 `predictor.prediction_delay_s` 秒。四个角点会以相同位移平移，方便之后的位姿估计模块继续使用预测结果。
 
@@ -117,6 +120,16 @@ predictor:
 ```
 
 `prediction_delay_s` 应覆盖相机曝光、图像传输、识别、UART 传输和电控执行的总延迟。短时丢失目标时，预测器最多按最后的恒速运动外推 `max_lost_s` 秒。超过该时间或检测中心跳变超过 `max_match_distance_px` 时，旧轨迹失效或重新初始化。
+
+## 多目标选择
+
+`TargetSelector` 在图像平面维护一个锁定目标：
+
+- 搜索阶段按画面中心距离与置信度的加权得分选择候选，并要求连续确认若干帧。
+- 锁定阶段使用预测器当前时刻的预测位置（不含 `prediction_delay_s`）做最近邻关联；只要目标仍在关联门限内，不会因其他检测置信度更高而切换。
+- 短时漏检由预测器外推，超过 `max_lost_s` 后释放锁定并重新搜索；捕获和切换目标时复位预测器与控制器。
+
+配置项位于 `configs/infantry.yaml` 的 `selector` 节点，参数含义和调参步骤见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
 
 ## UART 协议
 
@@ -261,6 +274,7 @@ ctest --test-dir build --output-on-failure
 | `armor_detector_test` | 传统后端下合成红色双灯条图像的检测中心和置信度。YOLO 构建下用于确认测试程序可执行，实测由离线图片和视频程序完成 | `./build/armor_detector_test` |
 | `detector_selection_test` | YAML 的 YOLO 参数与当前构建检测器标签一致，确认工厂装配选择 | `./build/detector_selection_test`，从项目根目录运行 |
 | `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失和目标跳变重置 | `./build/armor_trajectory_predictor_test` |
+| `target_selector_test` | 锁定保持、门限内最近邻关联、短时丢失保持、预测器过期后重新捕获、候选稳定性和分数阈值 | `./build/target_selector_test` |
 | `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build/debug_overlay_test` |
 | `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |
 | `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |

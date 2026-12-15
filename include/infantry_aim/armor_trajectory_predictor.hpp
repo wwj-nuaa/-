@@ -15,6 +15,9 @@ class ArmorTrajectoryPredictor {
 
   std::optional<ArmorDetection> update(const std::optional<ArmorDetection>& measurement,
                                        double timestamp_s);
+  // Prediction at timestamp_s without prediction_delay_s.  TargetSelector uses
+  // this to associate detections with the current track.
+  std::optional<ArmorDetection> match_prediction(double timestamp_s) const;
   void reset();
 
  private:

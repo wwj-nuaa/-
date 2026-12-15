@@ -41,6 +41,24 @@ predictor:
   # A more distant observation begins a new armor track.
   max_match_distance_px: 160.0
 
+# Selects one armor plate from all detections in each frame.  While a target is
+# locked, the detection nearest the predictor's current prediction is used;
+# confidence only affects target acquisition.  See docs/target_selection_tuning.md.
+selector:
+  # Acquisition score: weighted average of centre proximity and confidence.
+  center_weight: 0.7
+  confidence_weight: 0.3
+  acquire_score_threshold: 0.20
+  # A new target must stay near the same position for this many frames.
+  acquire_confirm_frames: 2
+  candidate_stability_distance_px: 80.0
+  # Association gate around the predicted centre:
+  # min(predictor.max_match_distance_px,
+  #     base + speed_factor * predicted_motion + size_factor * armor_size)
+  association_gate_base_px: 48.0
+  association_gate_speed_factor: 1.5
+  association_gate_size_factor: 0.5
+
 controller:
   intrinsics:
     # Replace using the result of your camera calibration.

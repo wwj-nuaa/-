@@ -15,6 +15,7 @@
 #include "infantry_aim/hik_camera.hpp"
 #include "infantry_aim/protocol.hpp"
 #include "infantry_aim/serial_port.hpp"
+#include "infantry_aim/target_selector.hpp"
 
 namespace {
 
@@ -62,6 +63,8 @@ int run(const std::string& configuration_path) {
       infantry_aim::make_armor_detector(config);
   std::cout << "Armor detector: " << infantry_aim::detector_build_kind() << '\n';
   infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
+  infantry_aim::TargetSelector selector(config.selector,
+                                        config.predictor.max_match_distance_px);
   infantry_aim::GimbalController controller(config.controller);
   LatestState latest_state;
   std::atomic_bool stop{false};
@@ -76,13 +79,17 @@ int run(const std::string& configuration_path) {
         const cv::Mat image = camera.grab_bgr(100);
         const double capture_time_s = steady_seconds();
         const auto detections = detector->detect(image);
-        const std::optional<infantry_aim::ArmorDetection> measured_target =
-            detections.empty() ? std::nullopt :
-                                 std::optional<infantry_aim::ArmorDetection>(detections.front());
+        const std::optional<infantry_aim::ArmorDetection> match_prediction =
+            predictor.match_prediction(capture_time_s);
+        const infantry_aim::TargetSelection selection =
+            selector.select(detections, image.size(), match_prediction);
+        if (selection.reset_predictor) predictor.reset();
+        if (selection.reset_controller) controller.reset();
         const std::optional<infantry_aim::ArmorDetection> predicted_target =
-            predictor.update(measured_target, capture_time_s);
+            predictor.update(selection.measurement, capture_time_s);
         command = controller.update(state, predicted_target, capture_time_s);
       } else {
+        selector.reset();
         predictor.reset();
         controller.reset();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

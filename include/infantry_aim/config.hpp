@@ -62,12 +62,24 @@ struct PredictorConfig {
   double max_match_distance_px = 160.0;
 };
 
+struct TargetSelectorConfig {
+  double center_weight = 0.7;
+  double confidence_weight = 0.3;
+  double acquire_score_threshold = 0.20;
+  int acquire_confirm_frames = 2;
+  double candidate_stability_distance_px = 80.0;
+  double association_gate_base_px = 48.0;
+  double association_gate_speed_factor = 1.5;
+  double association_gate_size_factor = 0.5;
+};
+
 struct AppConfig {
   SerialConfig serial;
   CameraConfig camera;
   DetectorConfig detector;
   YoloDetectorConfig yolo;
   PredictorConfig predictor;
+  TargetSelectorConfig selector;
   ControllerConfig controller;
 };
 

@@ -10,6 +10,7 @@
 #include "infantry_aim/armor_trajectory_predictor.hpp"
 #include "infantry_aim/debug_overlay.hpp"
 #include "infantry_aim/gimbal_controller.hpp"
+#include "infantry_aim/target_selector.hpp"
 #include "visual_test_support.hpp"
 
 int main(int argc, char** argv) {
@@ -20,6 +21,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<infantry_aim::ArmorDetector> detector =
         infantry_aim::make_armor_detector(config);
     infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
+    infantry_aim::TargetSelector selector(config.selector, config.predictor.max_match_distance_px);
     infantry_aim::GimbalController controller(config.controller);
     const infantry_aim::VisionState state = visual_test::valid_auto_aim_state();
     const double fps = video.get(cv::CAP_PROP_FPS);
@@ -33,10 +35,14 @@ int main(int argc, char** argv) {
         if (!video.read(image) || image.empty()) break;
         double timestamp_s = video.get(cv::CAP_PROP_POS_MSEC) / 1000.0;
         if (timestamp_s <= 0.0) timestamp_s = frame_index * fallback_frame_period_s;
-        const auto current = visual_test::best_detection(*detector, image);
-        const auto predicted = predictor.update(current, timestamp_s);
+        const auto detections = detector->detect(image);
+        const auto match_prediction = predictor.match_prediction(timestamp_s);
+        const auto selection = selector.select(detections, image.size(), match_prediction);
+        if (selection.reset_predictor) predictor.reset();
+        if (selection.reset_controller) controller.reset();
+        const auto predicted = predictor.update(selection.measurement, timestamp_s);
         const infantry_aim::AimCommand command = controller.update(state, predicted, timestamp_s);
-        infantry_aim::draw_debug_overlay(image, current, predicted, command);
+        infantry_aim::draw_debug_overlay(image, selection.measurement, predicted, command);
         infantry_aim::draw_status(image, "Offline video - Space pause, Esc/Q exit");
         cv::imshow("Offline predicted armor detector", image);
         ++frame_index;

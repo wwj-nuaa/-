@@ -37,10 +37,18 @@ int main() {
   assert(second);
   near(second->center.x, 115.0F);
   near(second->corners[0].x, 110.0F);
+  const auto match_at_capture = predictor.match_prediction(1.1);
+  assert(match_at_capture);
+  near(match_at_capture->center.x, 110.0F);
+  const auto match_before_next_frame = predictor.match_prediction(1.15);
+  assert(match_before_next_frame);
+  near(match_before_next_frame->center.x, 115.0F);
 
   const auto lost = predictor.update(std::nullopt, 1.15);
   assert(lost);
   near(lost->center.x, 120.0F);
+  assert(predictor.match_prediction(1.15));
+  assert(!predictor.match_prediction(1.21));
   assert(!predictor.update(std::nullopt, 1.26));
 
   const auto restarted = predictor.update(armor(50.0F, 30.0F), 2.0);
