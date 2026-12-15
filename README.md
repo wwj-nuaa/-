@@ -1,6 +1,6 @@
 # 步兵云台姿态跟踪
 
-这是一个 Linux 下运行的 C++17 工程，用海康机器人 MVS 相机、UART 和独立装甲板检测器构成步兵云台姿态跟踪系统。程序只向电控发送云台 yaw、pitch 的相对运动角度和角速度，不包含发射、开火或射击控制。
+这是一个 Linux 下运行的 C++17 工程，用海康机器人 MVS 相机、UART 和独立装甲板检测器构成步兵云台姿态跟踪系统。主程序每帧从检测到的多个装甲板中选择一个目标，在图像平面做轨迹预测，再向电控发送云台 yaw、pitch 的相对运动角度和角速度；程序不包含发射、开火或射击控制。
 
 工程的层级参考了 `awakening-main` 的运行时、设备驱动和任务分层，以及 `sp_vision_25-main` 的配置、海康相机和独立测试程序组织。检测器重构为参考 `XTYF-AutoAim-main` 的统一接口和工厂装配方式：构建配置只选择一个后端，主流程永远只依赖 `ArmorDetector`。
 
@@ -12,7 +12,9 @@
 海康 MVS ── BGR 图像 ── ArmorDetector ── 全部检测 ── TargetSelector ── 选中检测 ── ArmorTrajectoryPredictor ┘
 ```
 
-电控数据仅在 `mode=2` 且姿态有效时用于生成有效的云台命令。模式为空闲、姿态无效，或预测器不再保留目标轨迹时，发送四个零值角度和角速度，并把目标有效位清零。
+`ArmorDetector` 返回当前帧全部装甲板；`TargetSelector` 从中选择一个锁定目标；`ArmorTrajectoryPredictor` 对选中目标做图像平面 Alpha-Beta 滤波并外推；`GimbalController` 结合电控状态生成发送给电控的云台指令。
+
+电控数据仅在 `mode=2`、`data_valid=1` 且四元数有效时用于生成有效的云台命令。`mode` 或 `data_valid` 无效时，主循环会复位目标选择器、预测器和控制器并发送四个零值；四元数无效或预测器不再保留目标轨迹时，控制器也返回零命令并把 `target_valid` 清零。
 
 相机坐标约定为图像右侧对应正 yaw、图像上侧对应正 pitch。角度由 `atan((u-cx)/fx)` 和 `-atan((v-cy)/fy)` 计算。装机后的 yaw、pitch 符号与机械坐标系不一致时，应在电控协议适配层统一转换，保持检测器和控制器的像素坐标约定不变。
 
@@ -32,21 +34,21 @@
 | [src/traditional_armor_detector.cpp](src/traditional_armor_detector.cpp) | BGR 通道差、亮度阈值、灯条和几何配对检测器，来自哨兵工程传统路线 |
 | [src/traditional_hsv_armor_detector.cpp](src/traditional_hsv_armor_detector.cpp) | HSV 色相、饱和度和值阈值、灯条和几何配对检测器，适合与 BGR 方法对比调试 |
 | [src/yolo_armor_detector.cpp](src/yolo_armor_detector.cpp) | YOLOv5/v8/v11 常规框输出的预处理、推理、NMS 与统一装甲板观测输出。可用 OpenCV-DNN 或 OpenVINO 后端 |
-| [src/armor_trajectory_predictor.cpp](src/armor_trajectory_predictor.cpp) | 图像平面 Alpha-Beta 装甲板轨迹预测器 |
 | [include/infantry_aim/target_selector.hpp](include/infantry_aim/target_selector.hpp) | 多目标选择器接口，定义选中检测与下游复位标志 |
 | [src/target_selector.cpp](src/target_selector.cpp) | 锁定、预测位置关联、短时丢失保持和重新捕获 |
+| [src/armor_trajectory_predictor.cpp](src/armor_trajectory_predictor.cpp) | 图像平面 Alpha-Beta 装甲板轨迹预测器，以及供选择器关联的 `match_prediction()` |
 | [docs/target_selection_tuning.md](docs/target_selection_tuning.md) | 多目标选择的原理、参数说明和调参流程 |
 | [src/gimbal_controller.cpp](src/gimbal_controller.cpp) | 从像素中心生成 yaw、pitch 相对角度与限幅角速度 |
 | [src/config.cpp](src/config.cpp) | YAML 严格读取和配置校验 |
-| [src/main.cpp](src/main.cpp) | 应用入口，接收电控状态、取图、检测、控制和发送 |
-| [tests](tests) | 协议、UART 帧、控制器、配置、检测器和相机的独立测试程序 |
+| [src/main.cpp](src/main.cpp) | 应用入口，接收电控状态、取图、检测、目标选择、预测、控制和发送 |
+| [tests](tests) | 协议、UART 帧、控制器、配置、检测器、预测器、目标选择器和相机的独立测试程序 |
 | [diagnostics](diagnostics) | 相机帧保存回放与 UART 原始字节诊断工具 |
 
 ## 模块隔离与替换检测器
 
-`armor_detector` 是独立静态库。主程序仅通过 `ArmorDetector::detect(const cv::Mat&)` 获取 `ArmorDetection` 列表，不依赖颜色分割、灯条几何或模型推理细节。`ArmorTrajectoryPredictor`、控制器、相机和 UART 都不会包含检测器实现头文件。
+`armor_detector` 是独立静态库。主程序仅通过 `ArmorDetector::detect(const cv::Mat&)` 获取 `ArmorDetection` 列表，不依赖颜色分割、灯条几何或模型推理细节。`TargetSelector`、`ArmorTrajectoryPredictor`、控制器、相机和 UART 都不会包含检测器实现头文件。
 
-每次切换方法必须重新执行 CMake 配置命令。这样构建产物只链接一个检测器实现，避免多个算法同时参与而造成调试结果混淆。
+每次切换方法必须重新执行 CMake 配置命令。这样构建产物只链接一个检测器实现，避免多个算法同时参与而造成调试结果混淆。具体配置和编译命令见下文“Linux 环境与构建”。
 
 | `INFANTRY_AIM_DETECTOR` 值 | 编译的实现 | 参考来源和适用场景 |
 | --- | --- | --- |
@@ -54,31 +56,6 @@
 | `TRADITIONAL_HSV` | `traditional_hsv_armor_detector.cpp` | XTYF 风格传统 CV 的颜色阈值、灯条与装甲板组合路线。适合光照和色相调参对比 |
 | `YOLO_OPENCV_DNN` | `yolo_armor_detector.cpp`，OpenCV DNN | 收集参考工程中的 YOLOv5、YOLOv8、YOLO11 推理路线。使用 `.onnx` 模型 |
 | `YOLO_OPENVINO` | `yolo_armor_detector.cpp`，OpenVINO DNN 后端 | XTYF 的 OpenVINO 路线。使用 `.xml` IR 文件及同目录 `.bin`，要求系统 OpenCV 启用了 OpenVINO |
-
-例如，先清空或复用 `build` 后重新配置，再编译和运行测试。
-
-```bash
-# 默认，BGR 传统检测
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
-  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
-
-# HSV 传统检测
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
-  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_HSV
-
-# YOLO 的 ONNX / OpenCV-DNN 路线
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
-  -DINFANTRY_AIM_DETECTOR=YOLO_OPENCV_DNN
-
-# XTYF 对应的 OpenVINO IR 路线
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
-  -DINFANTRY_AIM_DETECTOR=YOLO_OPENVINO
-
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-```
-
-配置输出会显示 `Armor detector selected: ...`。若拼写错误，CMake 会直接停止而不是回退到其他算法。YOLO 构建会额外要求 OpenCV 的 `dnn` 组件。`YOLO_OPENVINO` 需要发行版 OpenCV 编译时已启用 Inference Engine，否则应选择 `YOLO_OPENCV_DNN`。
 
 识别的敌方颜色只在检测器配置中修改。
 
@@ -110,6 +87,8 @@ yolo:
 
 预测器在图像平面使用恒速 Alpha-Beta 滤波。它依据相邻帧的装甲板中心估计像素速度，并向前外推 `predictor.prediction_delay_s` 秒。四个角点会以相同位移平移，方便之后的位姿估计模块继续使用预测结果。
 
+预测器还提供 `match_prediction(timestamp_s)`，返回把滤波位置外推到 `timestamp_s`、但不加 `prediction_delay_s` 的预测结果，并在超过 `max_lost_s` 后返回空。`TargetSelector` 使用这个结果做已锁定目标的关联；最终瞄准仍使用带预测延迟的结果。
+
 ```yaml
 predictor:
   prediction_delay_s: 0.03
@@ -125,11 +104,27 @@ predictor:
 
 `TargetSelector` 在图像平面维护一个锁定目标：
 
-- 搜索阶段按画面中心距离与置信度的加权得分选择候选，并要求连续确认若干帧。
-- 锁定阶段使用预测器当前时刻的预测位置（不含 `prediction_delay_s`）做最近邻关联；只要目标仍在关联门限内，不会因其他检测置信度更高而切换。
-- 短时漏检由预测器外推，超过 `max_lost_s` 后释放锁定并重新搜索；捕获和切换目标时复位预测器与控制器。
+- 搜索阶段按画面中心距离与置信度的加权得分选择候选，候选需要通过 `acquire_score_threshold`，并在连续 `acquire_confirm_frames` 帧内保持在 `candidate_stability_distance_px` 以内。
+- 锁定阶段使用 `match_prediction()`（不含 `prediction_delay_s`）做最近邻关联；关联门限的上限是 `predictor.max_match_distance_px`，只要目标仍在关联门限内，不会因其他检测置信度更高而切换。
+- 短时漏检由预测器外推，预测器超过 `max_lost_s` 后选择器才释放锁定并重新搜索。
+- 捕获、释放锁定或切换目标时，选择器通过 `TargetSelection` 的 `reset_predictor` / `reset_controller` 通知主程序复位下游历史状态。
+- `mode` 或 `data_valid` 无效时，目标选择器、预测器和控制器一起复位。
 
-配置项位于 `configs/infantry.yaml` 的 `selector` 节点，参数含义和调参步骤见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
+`selector` 节点可以省略，省略时使用默认值：
+
+```yaml
+selector:
+  center_weight: 0.7
+  confidence_weight: 0.3
+  acquire_score_threshold: 0.20
+  acquire_confirm_frames: 2
+  candidate_stability_distance_px: 80.0
+  association_gate_base_px: 48.0
+  association_gate_speed_factor: 1.5
+  association_gate_size_factor: 0.5
+```
+
+参数含义、评分/门限公式、调参步骤和已知限制见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
 
 ## UART 协议
 
@@ -155,7 +150,7 @@ predictor:
 | 13 | float32 | quaternion_y | 云台姿态四元数 y |
 | 17 | float32 | quaternion_z | 云台姿态四元数 z |
 | 21 | uint32 | controller_time_us | 电控发送时间，单位微秒，允许自然溢出 |
-| 25 | uint8 | data_valid | `0x01` 表示姿态和弹速均有效。`0x00` 表示至少一项无效，视觉立即清空预测和控制状态，只发送零值云台指令 |
+| 25 | uint8 | data_valid | `0x01` 表示姿态和弹速均有效。`0x00` 表示至少一项无效，视觉立即清空目标选择、预测和控制状态，只发送零值云台指令 |
 
 ### 视觉到电控，type 0x02，payload 17 字节
 
@@ -192,9 +187,9 @@ A5 5A 01 02 11 CD CC CC 3D CD CC 4C BD CD CC 4C 3E CD CC CC BD 01 21 B0 0D 0A
                  版本 类型 长度=17                                       CRC=0xB021
 ```
 
-若电控发送第一类帧时把 `data_valid` 改为 `00`，CRC 也必须按新 payload 重新计算。视觉会跳过图像采集、检测、预测和控制计算，重置预测器与控制器，再回复 `target_valid=0`、四个浮点字段均为零的视觉到电控帧。
+若电控发送第一类帧时把 `data_valid` 改为 `00`，CRC 也必须按新 payload 重新计算。视觉会跳过图像采集、检测、预测和控制计算，重置目标选择器、预测器与控制器，再回复 `target_valid=0`、四个浮点字段均为零的视觉到电控帧。
 
-## Linux 配置
+## Linux 环境与构建
 
 部署基线为 Ubuntu 22.04。安装编译和运行依赖。
 
@@ -218,19 +213,35 @@ sudo usermod -aG dialout "$USER"
 
 重新登录后，`id -nG` 应包含 `dialout`，并确认 `/dev/gimbal` 指向预期串口。若相机 SDK 动态库不在系统链接器路径中，按 MVS 安装包说明配置动态库路径，再用 `ldd build/infantry_auto_aim` 检查没有 `not found`。
 
-## 构建和运行
+### 选择检测器并构建
 
-从仓库根目录执行。
+从仓库根目录执行。`INFANTRY_AIM_DETECTOR` 在配置时选择一个检测器后端；切换后必须重新配置 CMake。
 
 ```bash
+# 默认，BGR 传统检测
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
   -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
+
+# HSV 传统检测
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_HSV
+
+# YOLO 的 ONNX / OpenCV-DNN 路线
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=YOLO_OPENCV_DNN
+
+# XTYF 对应的 OpenVINO IR 路线
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=YOLO_OPENVINO
+
 cmake --build build -j
 ```
 
-> 注意：当前单测使用 `assert`，`Release` 构建会定义 `NDEBUG` 使断言失效；逻辑测试请使用下面的 Debug 构建和 `ctest`。
+配置输出会显示 `Armor detector selected: ...`。若拼写错误，CMake 会直接停止而不是回退到其他算法。YOLO 构建会额外要求 OpenCV 的 `dnn` 组件。`YOLO_OPENVINO` 需要发行版 OpenCV 编译时已启用 Inference Engine，否则应选择 `YOLO_OPENCV_DNN`。
 
-将标定内参、串口路径、波特率、曝光和敌方颜色更新到 [configs/infantry.yaml](configs/infantry.yaml)，再启动。
+`Release` 构建用于实际运行和可视化；单元测试必须使用 Debug 构建，见下文“测试和调试”。
+
+将标定内参、串口路径、波特率、曝光、敌方颜色以及预测器和目标选择器参数更新到 [configs/infantry.yaml](configs/infantry.yaml)，再启动。
 
 ```bash
 ./build/infantry_auto_aim --config configs/infantry.yaml
@@ -238,13 +249,17 @@ cmake --build build -j
 
 程序要求系统只连接一台可枚举的海康 USB3 Vision 或 GigE 相机。标准输出之外若出现 MVS 或 UART 异常，程序以非零状态退出，方便由 systemd 或启动脚本处理。
 
-## 测试修改过的项目
+## 测试和调试
 
-工程依赖 Linux termios 和海康 MVS，不能在 Windows 上直接编译运行；请在 Ubuntu 或机器人上测试。纯逻辑测试不需要相机，可通过下面的 `-DINFANTRY_AIM_ENABLE_HIK=OFF` 关闭 MVS。
+工程在 Linux 上运行；单元测试不需要相机或电控，没有 MVS SDK 时可以用 `-DINFANTRY_AIM_ENABLE_HIK=OFF` 只构建纯逻辑部分。检测和预测可视化程序只计算并显示 UART `0x02` 帧会用到的控制字段；这些程序都不打开串口，也不会向电控发送数据。
 
-> 当前单测使用 `assert`。`Release` 构建会定义 `NDEBUG`，断言会被编译掉，测试即使显示通过也不会真正检查。逻辑测试必须使用 `Debug` 构建；`Release` 只用于可视化和实机性能测试。
+> 单测使用 `assert`。`Release` 构建会定义 `NDEBUG` 把断言编译掉，测试即使显示通过也不会真正检查。逻辑测试必须使用 `Debug` 构建；`Release` 只用于可视化和实机性能测试。
 
-### 1. Debug 编译与单元测试
+`camera_predictor_test` 和 `offline_video_predictor_test` 使用 `TargetSelector`；`camera_detector_test` 和 `offline_image_detector_test` 仍只显示置信度最高的检测，不使用目标选择器。检测和预测显示窗口中的绿色框表示当前选中的检测，黄色框表示未来预测位置；窗口可按 Esc 或 Q 退出（`camera_capture_display_test` 可任意按键关闭）。下文单测命令使用 `build-debug`，可视化和运行命令使用 `build`；只构建其中一个目录时请相应替换路径。
+
+### 单元测试
+
+Debug 构建并运行全部测试：
 
 ```bash
 cmake -S . -B build-debug \
@@ -255,15 +270,10 @@ cmake -S . -B build-debug \
 
 cmake --build build-debug -j
 
-# 全部测试
 ctest --test-dir build-debug --output-on-failure
-
-# 只跑本次修改相关测试
-ctest --test-dir build-debug --output-on-failure \
-  -R "target_selector_test|armor_trajectory_predictor_test|config_test"
 ```
 
-没有 MVS 或只想验证纯逻辑：
+没有 MVS 或只验证纯逻辑时：
 
 ```bash
 cmake -S . -B build-debug \
@@ -274,18 +284,28 @@ cmake --build build-debug -j
 ctest --test-dir build-debug --output-on-failure
 ```
 
-重点测试程序（成功时一般没有输出，退出码为 0；断言失败时 `ctest` 会显示失败）：
+只运行目标选择和预测相关测试：
 
 ```bash
-./build-debug/target_selector_test
-./build-debug/armor_trajectory_predictor_test
-./build-debug/config_test        # 从项目根目录运行
+ctest --test-dir build-debug --output-on-failure \
+  -R "target_selector_test|armor_trajectory_predictor_test|config_test"
 ```
 
-- `target_selector_test`：连续确认捕获、门限内最近邻关联、锁定后不因置信度切换、短暂丢失保持、预测器过期后重新捕获、候选稳定性和捕获分数阈值。
-- `armor_trajectory_predictor_test`：`match_prediction()` 不含预测延迟，并在 `max_lost_s` 后失效。
+单独运行测试程序时，成功一般没有输出、退出码为 0；断言失败会中止进程，`ctest` 会显示失败。各自动测试程序：
 
-### 2. 配置校验测试
+| 程序 | 覆盖范围 | 运行方式 |
+| --- | --- | --- |
+| `protocol_test` | 电控状态编码、分段输入、字段还原、CRC 错帧 | `./build-debug/protocol_test` |
+| `uart_parser_test` | 视觉到电控帧长度、类型、payload 长度和 CRC | `./build-debug/uart_parser_test` |
+| `gimbal_controller_test` | 像素到相对角度、零角速度和空闲模式禁用 | `./build-debug/gimbal_controller_test` |
+| `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build-debug/config_test`，从项目根目录运行 |
+| `armor_detector_test` | 传统后端下合成红色双灯条图像的检测中心和置信度。YOLO 构建下用于确认测试程序可执行，实测由离线图片和视频程序完成 | `./build-debug/armor_detector_test` |
+| `detector_selection_test` | YAML 的 YOLO 参数与当前构建检测器标签一致，确认工厂装配选择 | `./build-debug/detector_selection_test`，从项目根目录运行 |
+| `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失、目标跳变重置，以及 `match_prediction()` 的关联预测和过期判断 | `./build-debug/armor_trajectory_predictor_test` |
+| `target_selector_test` | 连续确认捕获、门限内最近邻关联、锁定后不因置信度切换、短暂丢失保持、预测器过期后重新捕获、候选稳定性和捕获分数阈值 | `./build-debug/target_selector_test` |
+| `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build-debug/debug_overlay_test` |
+
+### 配置校验
 
 复制一份临时配置，把 `acquire_confirm_frames` 改为 0：
 
@@ -303,17 +323,55 @@ Configuration contains invalid target selector values
 
 也可以测试 `acquire_score_threshold: 1.5`、`association_gate_base_px: 0`、两个权重都为 0 等非法值。
 
-### 3. 离线视频测试（无需相机）
+### 可选 Sanitizer
 
-准备包含两个以上装甲板、置信度或遮挡会变化的视频，放到 `testdata/videos/`，然后运行：
+可选启用 AddressSanitizer 和 UndefinedBehaviorSanitizer 检查目标选择器逻辑：
 
 ```bash
-./build-debug/offline_video_predictor_test \
+cmake -S . -B build-asan \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
+cmake --build build-asan -j
+ctest --test-dir build-asan --output-on-failure \
+  -R "target_selector_test|armor_trajectory_predictor_test"
+```
+
+### 可视化测试
+
+可视化测试需要图形显示环境（本机桌面或 `ssh -X`）。
+
+#### 有相机连接
+
+以下程序需要已安装 MVS，并且只连接一台海康相机；`hik_camera_test` 使用默认相机参数，其余程序使用 [configs/infantry.yaml](configs/infantry.yaml) 中的相机参数。
+
+| 程序 | 功能 | 运行方式 |
+| --- | --- | --- |
+| `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图并输出尺寸（使用默认相机参数） | `./build/hik_camera_test` |
+| `camera_capture_display_test` | 捕获一张 BGR 图像并显示，任意按键关闭 | `./build/camera_capture_display_test --config configs/infantry.yaml` |
+| `camera_live_display_test` | 持续采集并播放实时图像 | `./build/camera_live_display_test --config configs/infantry.yaml` |
+| `camera_detector_test` | 用当前帧检测器框出置信度最高的装甲板，显示中心坐标与待发控制信息（不使用目标选择器） | `./build/camera_detector_test --config configs/infantry.yaml` |
+| `camera_predictor_test` | 用当前帧检测器和目标选择器锁定目标，同时绘制选中装甲板和预测位置，控制信息基于预测位置 | `./build/camera_predictor_test --config configs/infantry.yaml` |
+
+#### 无相机连接
+
+离线图片放在 [testdata/images](testdata/images)，视频可放在 [testdata/videos](testdata/videos)，也可直接传入其他路径。
+
+| 程序 | 功能 | 运行方式 |
+| --- | --- | --- |
+| `offline_image_detector_test` | 遍历一张图片或目录中的图片，框出置信度最高的装甲板并显示中心和待发控制信息（不使用目标选择器）。Space 或 N 切换下一张 | `./build/offline_image_detector_test --config configs/infantry.yaml testdata/images` |
+| `offline_video_predictor_test` | 播放测试视频，用检测器和目标选择器锁定目标，框出选中装甲板和未来预测位置，显示以预测位置计算的控制信息。Space 暂停或继续 | `./build/offline_video_predictor_test --config configs/infantry.yaml PATH_TO_VIDEO` |
+
+准备包含两个以上装甲板、置信度或遮挡会变化的视频，可以用 `offline_video_predictor_test` 检查目标选择行为：
+
+```bash
+./build/offline_video_predictor_test \
   --config configs/infantry.yaml \
   testdata/videos/multi_target.mp4
 ```
 
-需要可用的图形显示环境（本机桌面或 `ssh -X`）。观察：
+观察要点：
 
 - 绿色框表示当前被选中的目标，黄色框表示预测位置；
 - 当前目标仍在关联门限内时，不会因为另一个目标置信度更高而切换；
@@ -321,20 +379,17 @@ Configuration contains invalid target selector values
 - 超过 `predictor.max_lost_s` 并完成 `selector.acquire_confirm_frames` 帧确认后，才会出现新的绿色锁定目标；
 - 捕获或切换目标的那一帧，控制角速度应接近 0，而不是直接达到限幅值。
 
-注意：`camera_detector_test`、`offline_image_detector_test` 仍然只使用置信度最高的检测用于显示，没有接入 `TargetSelector`；验证本次目标选择逻辑应使用 `camera_predictor_test` 或 `offline_video_predictor_test`。
+### 诊断工具
 
-### 4. 实机相机与电控闭环
+| 工具 | 功能 | 运行方式 |
+| --- | --- | --- |
+| `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |
+| `diagnostics/replay.py` | 采集目录的顺序、分辨率、损坏帧与可视化 | `python3 diagnostics/replay.py DIR --show` |
+| `diagnostics/uart_rx.py` | 原始串口字节及收数状态 | `python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5` |
 
-先验证相机：
+### 实机相机与电控闭环
 
-```bash
-./build/hik_camera_test --config configs/infantry.yaml
-./build/camera_predictor_test --config configs/infantry.yaml
-```
-
-`camera_predictor_test` 已接入新的目标选择器，可以观察多目标锁定效果。
-
-完整主程序测试：
+完成相机验证后，可以运行主程序检查完整闭环：
 
 ```bash
 # 先用诊断脚本确认电控正在发送数据；运行主程序前必须停止该脚本以释放串口
@@ -354,7 +409,7 @@ python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5
 
 主程序会占用 `/dev/gimbal`，不能在运行它的同时用 `uart_rx.py` 读取同一串口；需要用第二路 USB-UART 或电控调试界面观察视觉到电控的 `0x02` 帧。
 
-### 5. 本次修改的验收清单
+### 目标选择验收清单
 
 | 验证内容 | 方法 |
 | --- | --- |
@@ -367,77 +422,14 @@ python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5
 | `selector` 配置解析与非法值校验 | `config_test` + 临时非法配置启动主程序 |
 | 单目标行为不回归 | `armor_detector_test` + `camera_predictor_test` + 实机单目标场景 |
 
-### 6. 可选 Sanitizer 与常见问题
+## 常见问题
 
-可选启用 AddressSanitizer 和 UndefinedBehaviorSanitizer 检查新选择器逻辑：
-
-```bash
-cmake -S . -B build-asan \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-  -DMVS_ROOT=/opt/MVS \
-  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
-cmake --build build-asan -j
-ctest --test-dir build-asan --output-on-failure \
-  -R "target_selector_test|armor_trajectory_predictor_test"
-```
-
-常见问题：
-
-- 用 `Release` 构建跑单测时断言会被 `NDEBUG` 编译掉；逻辑测试请用 `Debug`。
-- 本次新增了 `target_selector.cpp` 和测试目标，建议新建 `build-debug` 目录重新配置 CMake。
-- 直接运行 `config_test` 需要从项目根目录执行；使用 `ctest` 时工作目录已由 CMake 设置。
+- MVS 枚举到多台相机时，断开无关设备或扩展 `HikCamera` 的设备选择配置。
+- 无法打开 `/dev/gimbal` 时，检查 udev 规则、`dialout` 组和是否有其他进程已占用端口。
+- 检测方向或角度不正确时，先核对标定内参和相机安装方向，再在检测器单测基础上录制图像离线调节 `detector` 节点。
+- `Release` 构建会移除断言，单测必须使用 `Debug`；新增源文件或测试目标后请重新配置 CMake，建议新建 `build-debug` 目录。
+- 直接运行 `config_test` 和 `detector_selection_test` 需要从项目根目录执行；使用 `ctest` 时工作目录已由 CMake 设置。
 - 可视化测试需要图形显示环境；无显示器的服务器请使用本机桌面或 `ssh -X`。
-- 使用 YOLO 后端时，先确认模型路径、输入尺寸和 `red_class_ids` / `blue_class_ids` 配置；目标选择器单测本身不依赖检测器后端。
+- 使用 YOLO 后端时，先确认 `yolo.model_path`、输入尺寸和 `red_class_ids` / `blue_class_ids` 配置；目标选择器单测本身不依赖检测器后端。
 - 旧 YAML 没有 `selector` 节点时使用默认值；要调参请在配置中加入 `selector` 块，参数说明和调参流程见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
-
-## 测试和调试
-
-所有显示测试都会在图像左上角给出当前装甲板中心与视觉将发送给电控的 yaw、pitch 相对角度和角速度。绿色框表示当前帧被选中（或检测测试中显示）的检测结果，黄色框表示未来预测位置。窗口均可按 Esc 或 Q 退出。
-
-这些可视化测试只计算和显示 UART `0x02` 帧中会使用的控制字段，不打开串口，也不会向电控发送数据。
-
-### 有相机连接
-
-所有命令均需要已安装 MVS、只连接一台海康相机，并使用 `configs/infantry.yaml` 中的相机参数。
-
-| 程序 | 功能 | 运行方式 |
-| --- | --- | --- |
-| `camera_capture_display_test` | 捕获一张 BGR 图像并显示，任意按键关闭 | `./build/camera_capture_display_test --config configs/infantry.yaml` |
-| `camera_live_display_test` | 持续采集并播放实时图像 | `./build/camera_live_display_test --config configs/infantry.yaml` |
-| `camera_detector_test` | 用当前帧检测器框出装甲板，显示中心坐标与待发控制信息 | `./build/camera_detector_test --config configs/infantry.yaml` |
-| `camera_predictor_test` | 同时绘制当前装甲板和预测位置，控制信息基于预测位置 | `./build/camera_predictor_test --config configs/infantry.yaml` |
-
-### 无相机连接
-
-离线图片放在 [testdata/images](testdata/images)，视频可放在 `testdata/videos`，也可直接传入之后补充到 `awakening-main` 的测试视频路径。
-
-| 程序 | 功能 | 运行方式 |
-| --- | --- | --- |
-| `offline_image_detector_test` | 遍历一张图片或目录中的图片，框出当前帧装甲板并显示中心与待发控制信息。Space 或 N 切换下一张 | `./build/offline_image_detector_test --config configs/infantry.yaml testdata/images` |
-| `offline_video_predictor_test` | 播放测试视频，框出当前装甲板和未来预测位置，显示以预测位置计算的待发控制信息。Space 暂停或继续 | `./build/offline_video_predictor_test --config configs/infantry.yaml PATH_TO_AWAKENING_VIDEO` |
-
-### 自动与诊断测试
-
-| 程序 | 覆盖范围 | 运行方式 |
-| --- | --- | --- |
-| `protocol_test` | 电控状态编码、分段输入、字段还原、CRC 错帧 | `./build/protocol_test` |
-| `uart_parser_test` | 视觉到电控帧长度、类型、payload 长度和 CRC | `./build/uart_parser_test` |
-| `gimbal_controller_test` | 像素到相对角度、零角速度和空闲模式禁用 | `./build/gimbal_controller_test` |
-| `config_test` | YAML 配置读取、颜色枚举和相机内参 | `./build/config_test`，从项目根目录运行 |
-| `armor_detector_test` | 传统后端下合成红色双灯条图像的检测中心和置信度。YOLO 构建下用于确认测试程序可执行，实测由离线图片和视频程序完成 | `./build/armor_detector_test` |
-| `detector_selection_test` | YAML 的 YOLO 参数与当前构建检测器标签一致，确认工厂装配选择 | `./build/detector_selection_test`，从项目根目录运行 |
-| `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失和目标跳变重置 | `./build/armor_trajectory_predictor_test` |
-| `target_selector_test` | 锁定保持、门限内最近邻关联、短时丢失保持、预测器过期后重新捕获、候选稳定性和分数阈值 | `./build/target_selector_test` |
-| `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build/debug_overlay_test` |
-| `hik_camera_test` | 海康 MVS 打开、取一张 BGR 图和尺寸输出 | `./build/hik_camera_test`，需要实机 |
-| `diagnostics/test_camera.sh` | 实机连续采三张图并离线解码 | `bash diagnostics/test_camera.sh ./build/diagnostics/camera_capture_test` |
-| `diagnostics/replay.py` | 采集目录的顺序、分辨率、损坏帧与可视化 | `python3 diagnostics/replay.py DIR --show` |
-| `diagnostics/uart_rx.py` | 原始串口字节及收数状态 | `python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5` |
-
-先运行 `ctest` 验证纯软件模块。之后使用 `hik_camera_test` 验证 MVS 取图，用 `uart_rx.py` 验证电控是否正在发送字节，再运行主程序检查视觉到电控的 `0x02` 协议帧。
-
-### 常见问题
-
-MVS 枚举到多台相机时，断开无关设备或扩展 `HikCamera` 的设备选择配置。无法打开 `/dev/gimbal` 时，检查 udev 规则、`dialout` 组和是否有其他进程已占用端口。检测方向或角度不正确时，先核对标定内参和相机安装方向，再在检测器单测基础上录制图像离线调节 `detector` 节点。
 
