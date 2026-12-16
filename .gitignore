@@ -13,3 +13,6 @@ compile_commands.json
 frame_*.ppm
 *.part
 *.log
+
+# Local CSV analysis output
+out/

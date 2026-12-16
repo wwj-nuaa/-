@@ -371,7 +371,7 @@ ctest --test-dir build-asan --output-on-failure \
 | `camera_capture_display_test` | 捕获一张 BGR 图像并显示，任意按键关闭 | `./build/camera_capture_display_test --config configs/infantry.yaml` |
 | `camera_live_display_test` | 持续采集并播放实时图像 | `./build/camera_live_display_test --config configs/infantry.yaml` |
 | `camera_detector_test` | 用当前帧检测器框出置信度最高的装甲板，显示中心坐标与待发控制信息（不使用目标选择器） | `./build/camera_detector_test --config configs/infantry.yaml` |
-| `camera_predictor_test` | 用当前帧检测器和目标选择器锁定目标，同时绘制选中装甲板和预测位置，控制信息基于预测位置 | `./build/camera_predictor_test --config configs/infantry.yaml` |
+| `camera_predictor_test` | 用当前帧检测器和目标选择器锁定目标，同时绘制选中装甲板和预测位置，控制信息基于预测位置；可附加 `--csv OUT.csv` 实时导出逐帧结果 | `./build/camera_predictor_test --config configs/infantry.yaml` |
 
 #### 无相机连接
 
@@ -400,14 +400,21 @@ ctest --test-dir build-asan --output-on-failure \
 
 #### 导出逐帧 CSV（Visokio Omniscope 等工具）
 
-`offline_video_predictor_test` 可以把每一帧的检测结果、目标选择、预测位置和控制输出写入 CSV，供 Visokio Omniscope 等数据分析工具读取。程序仍需要图形显示环境：
+`offline_video_predictor_test` 和 `camera_predictor_test` 都可以把每一帧的检测结果、目标选择、预测位置和控制输出写入 CSV，供 Visokio Omniscope 等数据分析工具读取。程序仍需要图形显示环境：
 
 ```bash
 mkdir -p out
+
+# 离线视频
 ./build/offline_video_predictor_test \
   --config configs/infantry.yaml \
   testdata/videos/multi_target.mp4 \
   --csv out/tracking.csv
+
+# 实时海康相机
+./build/camera_predictor_test \
+  --config configs/infantry.yaml \
+  --csv out/live_frames.csv
 ```
 
 CSV 字段依次为：
@@ -419,6 +426,8 @@ pitch_rate_rad_s,target_valid
 ```
 
 `selected_*` 字段表示目标选择器当前选中的检测，`predicted_*` 表示预测位置；当该帧没有选中检测或没有预测时，对应字段留空。`target_valid` 为 `1` 表示当前控制命令有效，`0` 表示无效。原始串口帧仍只是二进制协议数据，不会自动转换为 CSV。
+
+实时相机导出的 `timestamp_s` 从程序开始测试的时刻计为 0；每帧写完后会立即刷新文件，因此可以在采集过程中用 Omniscope 打开并刷新查看。`--csv` 每次启动都会覆盖同名文件，不会追加；按 Esc/Q 退出后完成写入。`camera_predictor_test` 不打开串口，使用的是固定的有效 `VisionState`，因此实时 CSV 记录的是相机视觉链路，而不是真实电控反馈。
 
 ### 诊断工具
 

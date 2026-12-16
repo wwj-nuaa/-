@@ -16,33 +16,14 @@
 #include "visual_test_support.hpp"
 #include "visual_csv_export.hpp"
 
-namespace {
-
-std::string csv_path_from_arguments(int argc, char** argv) {
-  std::string path;
-  for (int index = 4; index < argc; ++index) {
-    if (std::string(argv[index]) != "--csv" || !path.empty() || index + 1 >= argc) {
-      throw std::runtime_error(
-          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
-    }
-    path = argv[++index];
-    if (path.empty()) {
-      throw std::runtime_error(
-          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
-    }
-  }
-  return path;
-}
-
-}  // namespace
-
 int main(int argc, char** argv) {
   try {
+    const std::string usage =
+        "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]";
     if (argc < 4 || std::string(argv[1]) != "--config") {
-      throw std::runtime_error(
-          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
+      throw std::runtime_error(usage);
     }
-    const std::string csv_path = csv_path_from_arguments(argc, argv);
+    const std::string csv_path = visual_test::optional_csv_path(argc, argv, 4, usage);
     const infantry_aim::AppConfig config = infantry_aim::load_config(argv[2]);
     cv::VideoCapture video(argv[3]);
     if (!video.isOpened()) throw std::runtime_error("Cannot open test video");

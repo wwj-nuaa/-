@@ -24,6 +24,19 @@ inline infantry_aim::AppConfig read_config(int argc, char** argv, int required_a
   return infantry_aim::load_config(argv[2]);
 }
 
+inline std::string optional_csv_path(int argc, char** argv, int first_argument,
+                                     const std::string& usage) {
+  std::string path;
+  for (int index = first_argument; index < argc; ++index) {
+    if (std::string(argv[index]) != "--csv" || !path.empty() || index + 1 >= argc) {
+      throw std::runtime_error(usage);
+    }
+    path = argv[++index];
+    if (path.empty()) throw std::runtime_error(usage);
+  }
+  return path;
+}
+
 inline infantry_aim::VisionState valid_auto_aim_state() {
   infantry_aim::VisionState state;
   state.mode = infantry_aim::Mode::kAutoAim;
@@ -70,4 +83,3 @@ inline std::vector<std::filesystem::path> image_paths(const std::filesystem::pat
 }
 
 }  // namespace visual_test
-

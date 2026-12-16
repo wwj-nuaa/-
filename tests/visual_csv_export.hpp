@@ -67,6 +67,8 @@ class CsvExporter {
     if (!output_) throw std::runtime_error("Failed to write CSV output");
   }
 
+  void flush() { output_.flush(); }
+
  private:
   std::ofstream output_;
 };
