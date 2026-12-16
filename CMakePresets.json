@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "traditional-bgr",
+      "displayName": "Traditional BGR armor detector",
+      "description": "Builds the model-free color and light-bar detector; no ONNX file is required.",
+      "binaryDir": "${sourceDir}/cmake-build-traditional",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "INFANTRY_AIM_DETECTOR": "TRADITIONAL_BGR"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "traditional-bgr",
+      "configurePreset": "traditional-bgr"
+    }
+  ]
+}
