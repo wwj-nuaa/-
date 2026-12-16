@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <opencv2/dnn.hpp>
+#include <opencv2/imgproc.hpp>
 
 namespace infantry_aim {
 namespace {
