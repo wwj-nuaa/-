@@ -2,6 +2,8 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
+#include <string>
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/videoio.hpp>
@@ -12,12 +14,40 @@
 #include "infantry_aim/gimbal_controller.hpp"
 #include "infantry_aim/target_selector.hpp"
 #include "visual_test_support.hpp"
+#include "visual_csv_export.hpp"
+
+namespace {
+
+std::string csv_path_from_arguments(int argc, char** argv) {
+  std::string path;
+  for (int index = 4; index < argc; ++index) {
+    if (std::string(argv[index]) != "--csv" || !path.empty() || index + 1 >= argc) {
+      throw std::runtime_error(
+          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
+    }
+    path = argv[++index];
+    if (path.empty()) {
+      throw std::runtime_error(
+          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
+    }
+  }
+  return path;
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
   try {
-    const infantry_aim::AppConfig config = visual_test::read_config(argc, argv, 4);
+    if (argc < 4 || std::string(argv[1]) != "--config") {
+      throw std::runtime_error(
+          "Use --config configs/infantry.yaml VIDEO [--csv OUT.csv]");
+    }
+    const std::string csv_path = csv_path_from_arguments(argc, argv);
+    const infantry_aim::AppConfig config = infantry_aim::load_config(argv[2]);
     cv::VideoCapture video(argv[3]);
     if (!video.isOpened()) throw std::runtime_error("Cannot open test video");
+    std::unique_ptr<visual_test::CsvExporter> csv;
+    if (!csv_path.empty()) csv = std::make_unique<visual_test::CsvExporter>(csv_path);
     std::unique_ptr<infantry_aim::ArmorDetector> detector =
         infantry_aim::make_armor_detector(config);
     infantry_aim::ArmorTrajectoryPredictor predictor(config.predictor);
@@ -27,6 +57,7 @@ int main(int argc, char** argv) {
     const double fps = video.get(cv::CAP_PROP_FPS);
     const double fallback_frame_period_s = fps > 1.0 ? 1.0 / fps : 1.0 / 30.0;
     std::cout << "Video prediction started. Green is current, yellow is predicted. Esc/Q exits, Space pauses.\n";
+    if (csv) std::cout << "Writing per-frame CSV to " << csv_path << '\n';
     bool paused = false;
     std::size_t frame_index = 0;
     while (true) {
@@ -42,6 +73,15 @@ int main(int argc, char** argv) {
         if (selection.reset_controller) controller.reset();
         const auto predicted = predictor.update(selection.measurement, timestamp_s);
         const infantry_aim::AimCommand command = controller.update(state, predicted, timestamp_s);
+        if (csv) {
+          visual_test::CsvFrame frame;
+          frame.timestamp_s = timestamp_s;
+          frame.detection_count = detections.size();
+          frame.selected = selection.measurement;
+          frame.predicted = predicted;
+          frame.command = command;
+          csv->write(frame);
+        }
         infantry_aim::draw_debug_overlay(image, selection.measurement, predicted, command);
         infantry_aim::draw_status(image, "Offline video - Space pause, Esc/Q exit");
         cv::imshow("Offline predicted armor detector", image);
@@ -59,4 +99,3 @@ int main(int argc, char** argv) {
     return 1;
   }
 }
-

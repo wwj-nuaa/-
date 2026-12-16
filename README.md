@@ -322,6 +322,7 @@ ctest --test-dir build-debug --output-on-failure \
 | `armor_trajectory_predictor_test` | 匀速外推、预测角点平移、短时丢失、目标跳变重置，以及 `match_prediction()` 的关联预测和过期判断 | `./build-debug/armor_trajectory_predictor_test` |
 | `target_selector_test` | 连续确认捕获、门限内最近邻关联、锁定后不因置信度切换、短暂丢失保持、预测器过期后重新捕获、候选稳定性和捕获分数阈值 | `./build-debug/target_selector_test` |
 | `debug_overlay_test` | 当前框、预测框和电控信息叠加绘制 | `./build-debug/debug_overlay_test` |
+| `csv_export_test` | 逐帧 CSV 表头、数值字段、缺失检测时的空字段和目标有效标志 | `./build-debug/csv_export_test` |
 
 ### 配置校验
 
@@ -379,7 +380,7 @@ ctest --test-dir build-asan --output-on-failure \
 | 程序 | 功能 | 运行方式 |
 | --- | --- | --- |
 | `offline_image_detector_test` | 遍历一张图片或目录中的图片，框出置信度最高的装甲板并显示中心和待发控制信息（不使用目标选择器）。Space 或 N 切换下一张 | `./build/offline_image_detector_test --config configs/infantry.yaml testdata/images` |
-| `offline_video_predictor_test` | 播放测试视频，用检测器和目标选择器锁定目标，框出选中装甲板和未来预测位置，显示以预测位置计算的控制信息。Space 暂停或继续 | `./build/offline_video_predictor_test --config configs/infantry.yaml PATH_TO_VIDEO` |
+| `offline_video_predictor_test` | 播放测试视频，用检测器和目标选择器锁定目标，框出选中装甲板和未来预测位置，显示以预测位置计算的控制信息。Space 暂停或继续；可附加 `--csv OUT.csv` 导出逐帧结果 | `./build/offline_video_predictor_test --config configs/infantry.yaml PATH_TO_VIDEO` |
 
 准备包含两个以上装甲板、置信度或遮挡会变化的视频，可以用 `offline_video_predictor_test` 检查目标选择行为：
 
@@ -396,6 +397,28 @@ ctest --test-dir build-asan --output-on-failure \
 - 当前目标短暂漏检时，绿色框消失，但黄色框继续外推；
 - 超过 `predictor.max_lost_s` 并完成 `selector.acquire_confirm_frames` 帧确认后，才会出现新的绿色锁定目标；
 - 捕获或切换目标的那一帧，控制角速度应接近 0，而不是直接达到限幅值。
+
+#### 导出逐帧 CSV（Visokio Omniscope 等工具）
+
+`offline_video_predictor_test` 可以把每一帧的检测结果、目标选择、预测位置和控制输出写入 CSV，供 Visokio Omniscope 等数据分析工具读取。程序仍需要图形显示环境：
+
+```bash
+mkdir -p out
+./build/offline_video_predictor_test \
+  --config configs/infantry.yaml \
+  testdata/videos/multi_target.mp4 \
+  --csv out/tracking.csv
+```
+
+CSV 字段依次为：
+
+```text
+timestamp_s,detection_count,selected_confidence,center_x,center_y,
+predicted_x,predicted_y,yaw_rad,pitch_rad,yaw_rate_rad_s,
+pitch_rate_rad_s,target_valid
+```
+
+`selected_*` 字段表示目标选择器当前选中的检测，`predicted_*` 表示预测位置；当该帧没有选中检测或没有预测时，对应字段留空。`target_valid` 为 `1` 表示当前控制命令有效，`0` 表示无效。原始串口帧仍只是二进制协议数据，不会自动转换为 CSV。
 
 ### 诊断工具
 
