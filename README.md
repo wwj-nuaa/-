@@ -226,8 +226,9 @@ sudo usermod -aG dialout "$USER"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMVS_ROOT=/opt/MVS \
   -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
 cmake --build build -j
-ctest --test-dir build --output-on-failure
 ```
+
+> 注意：当前单测使用 `assert`，`Release` 构建会定义 `NDEBUG` 使断言失效；逻辑测试请使用下面的 Debug 构建和 `ctest`。
 
 将标定内参、串口路径、波特率、曝光和敌方颜色更新到 [configs/infantry.yaml](configs/infantry.yaml)，再启动。
 
@@ -237,9 +238,162 @@ ctest --test-dir build --output-on-failure
 
 程序要求系统只连接一台可枚举的海康 USB3 Vision 或 GigE 相机。标准输出之外若出现 MVS 或 UART 异常，程序以非零状态退出，方便由 systemd 或启动脚本处理。
 
+## 测试修改过的项目
+
+工程依赖 Linux termios 和海康 MVS，不能在 Windows 上直接编译运行；请在 Ubuntu 或机器人上测试。纯逻辑测试不需要相机，可通过下面的 `-DINFANTRY_AIM_ENABLE_HIK=OFF` 关闭 MVS。
+
+> 当前单测使用 `assert`。`Release` 构建会定义 `NDEBUG`，断言会被编译掉，测试即使显示通过也不会真正检查。逻辑测试必须使用 `Debug` 构建；`Release` 只用于可视化和实机性能测试。
+
+### 1. Debug 编译与单元测试
+
+```bash
+cmake -S . -B build-debug \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR \
+  -DINFANTRY_AIM_BUILD_TESTS=ON
+
+cmake --build build-debug -j
+
+# 全部测试
+ctest --test-dir build-debug --output-on-failure
+
+# 只跑本次修改相关测试
+ctest --test-dir build-debug --output-on-failure \
+  -R "target_selector_test|armor_trajectory_predictor_test|config_test"
+```
+
+没有 MVS 或只想验证纯逻辑：
+
+```bash
+cmake -S . -B build-debug \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DINFANTRY_AIM_ENABLE_HIK=OFF \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
+cmake --build build-debug -j
+ctest --test-dir build-debug --output-on-failure
+```
+
+重点测试程序（成功时一般没有输出，退出码为 0；断言失败时 `ctest` 会显示失败）：
+
+```bash
+./build-debug/target_selector_test
+./build-debug/armor_trajectory_predictor_test
+./build-debug/config_test        # 从项目根目录运行
+```
+
+- `target_selector_test`：连续确认捕获、门限内最近邻关联、锁定后不因置信度切换、短暂丢失保持、预测器过期后重新捕获、候选稳定性和捕获分数阈值。
+- `armor_trajectory_predictor_test`：`match_prediction()` 不含预测延迟，并在 `max_lost_s` 后失效。
+
+### 2. 配置校验测试
+
+复制一份临时配置，把 `acquire_confirm_frames` 改为 0：
+
+```bash
+cp configs/infantry.yaml /tmp/bad-selector.yaml
+sed -i 's/^  acquire_confirm_frames: 2$/  acquire_confirm_frames: 0/' /tmp/bad-selector.yaml
+./build-debug/infantry_auto_aim --config /tmp/bad-selector.yaml
+```
+
+预期在打开串口和相机之前报错退出，并输出：
+
+```text
+Configuration contains invalid target selector values
+```
+
+也可以测试 `acquire_score_threshold: 1.5`、`association_gate_base_px: 0`、两个权重都为 0 等非法值。
+
+### 3. 离线视频测试（无需相机）
+
+准备包含两个以上装甲板、置信度或遮挡会变化的视频，放到 `testdata/videos/`，然后运行：
+
+```bash
+./build-debug/offline_video_predictor_test \
+  --config configs/infantry.yaml \
+  testdata/videos/multi_target.mp4
+```
+
+需要可用的图形显示环境（本机桌面或 `ssh -X`）。观察：
+
+- 绿色框表示当前被选中的目标，黄色框表示预测位置；
+- 当前目标仍在关联门限内时，不会因为另一个目标置信度更高而切换；
+- 当前目标短暂漏检时，绿色框消失，但黄色框继续外推；
+- 超过 `predictor.max_lost_s` 并完成 `selector.acquire_confirm_frames` 帧确认后，才会出现新的绿色锁定目标；
+- 捕获或切换目标的那一帧，控制角速度应接近 0，而不是直接达到限幅值。
+
+注意：`camera_detector_test`、`offline_image_detector_test` 仍然只使用置信度最高的检测用于显示，没有接入 `TargetSelector`；验证本次目标选择逻辑应使用 `camera_predictor_test` 或 `offline_video_predictor_test`。
+
+### 4. 实机相机与电控闭环
+
+先验证相机：
+
+```bash
+./build/hik_camera_test --config configs/infantry.yaml
+./build/camera_predictor_test --config configs/infantry.yaml
+```
+
+`camera_predictor_test` 已接入新的目标选择器，可以观察多目标锁定效果。
+
+完整主程序测试：
+
+```bash
+# 先用诊断脚本确认电控正在发送数据；运行主程序前必须停止该脚本以释放串口
+python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5
+
+./build/infantry_auto_aim --config configs/infantry.yaml
+```
+
+主程序只有在电控发送 `mode=2` 且 `data_valid=1` 的帧时才进入自瞄。测试时建议取下发射机构并做好安全限位和急停，然后依次检查：
+
+1. 电控发送 `mode=1` 或 `data_valid=0`：视觉应发送四个零值和 `target_valid=0`。
+2. `mode=2`、画面无目标：同样发送零值和 `target_valid=0`。
+3. 画面只有一个目标：目标在右侧时 yaw 为正，目标在上方时 pitch 为正。
+4. 画面出现两个目标并改变其中一个的光照或遮挡：保持锁定目标，不随置信度波动切换。
+5. 当前目标丢失超过 `max_lost_s` 后新目标出现：经过确认帧后切换到新目标，切换瞬间角速度不应突然饱和到限幅值。
+6. 切换或重新捕获后，确认云台方向和稳定性正常。
+
+主程序会占用 `/dev/gimbal`，不能在运行它的同时用 `uart_rx.py` 读取同一串口；需要用第二路 USB-UART 或电控调试界面观察视觉到电控的 `0x02` 帧。
+
+### 5. 本次修改的验收清单
+
+| 验证内容 | 方法 |
+| --- | --- |
+| 置信度波动不再切换目标 | `target_selector_test` + 离线/实机多目标场景 |
+| 门限内选择离预测位置最近的检测 | `target_selector_test` |
+| 短暂丢失保持锁定 | `target_selector_test` + 离线视频 |
+| 预测器过期后重新捕获 | `target_selector_test` |
+| 捕获需要连续确认帧 | `target_selector_test` + 离线视频启动阶段 |
+| 目标切换时复位预测器和控制器 | 实机观察切换瞬间的角速度 |
+| `selector` 配置解析与非法值校验 | `config_test` + 临时非法配置启动主程序 |
+| 单目标行为不回归 | `armor_detector_test` + `camera_predictor_test` + 实机单目标场景 |
+
+### 6. 可选 Sanitizer 与常见问题
+
+可选启用 AddressSanitizer 和 UndefinedBehaviorSanitizer 检查新选择器逻辑：
+
+```bash
+cmake -S . -B build-asan \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DMVS_ROOT=/opt/MVS \
+  -DINFANTRY_AIM_DETECTOR=TRADITIONAL_BGR
+cmake --build build-asan -j
+ctest --test-dir build-asan --output-on-failure \
+  -R "target_selector_test|armor_trajectory_predictor_test"
+```
+
+常见问题：
+
+- 用 `Release` 构建跑单测时断言会被 `NDEBUG` 编译掉；逻辑测试请用 `Debug`。
+- 本次新增了 `target_selector.cpp` 和测试目标，建议新建 `build-debug` 目录重新配置 CMake。
+- 直接运行 `config_test` 需要从项目根目录执行；使用 `ctest` 时工作目录已由 CMake 设置。
+- 可视化测试需要图形显示环境；无显示器的服务器请使用本机桌面或 `ssh -X`。
+- 使用 YOLO 后端时，先确认模型路径、输入尺寸和 `red_class_ids` / `blue_class_ids` 配置；目标选择器单测本身不依赖检测器后端。
+- 旧 YAML 没有 `selector` 节点时使用默认值；要调参请在配置中加入 `selector` 块，参数说明和调参流程见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
+
 ## 测试和调试
 
-所有显示测试都会在图像左上角给出当前装甲板中心与视觉将发送给电控的 yaw、pitch 相对角度和角速度。绿色框表示当前帧检测结果，黄色框表示未来预测位置。窗口均可按 Esc 或 Q 退出。
+所有显示测试都会在图像左上角给出当前装甲板中心与视觉将发送给电控的 yaw、pitch 相对角度和角速度。绿色框表示当前帧被选中（或检测测试中显示）的检测结果，黄色框表示未来预测位置。窗口均可按 Esc 或 Q 退出。
 
 这些可视化测试只计算和显示 UART `0x02` 帧中会使用的控制字段，不打开串口，也不会向电控发送数据。
 
