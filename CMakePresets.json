@@ -1,8 +1,8 @@
 {
-  "version": 2,
+  "version": 3,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 20,
+    "minor": 21,
     "patch": 0
   },
   "configurePresets": [
@@ -15,12 +15,26 @@
         "CMAKE_BUILD_TYPE": "Release",
         "INFANTRY_AIM_DETECTOR": "TRADITIONAL_BGR"
       }
+    },
+    {
+      "name": "traditional-hsv",
+      "displayName": "Traditional HSV armor detector",
+      "description": "Builds the model-free HSV and light-bar detector; no ONNX file is required.",
+      "binaryDir": "${sourceDir}/cmake-build-traditional-hsv",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "INFANTRY_AIM_DETECTOR": "TRADITIONAL_HSV"
+      }
     }
   ],
   "buildPresets": [
     {
       "name": "traditional-bgr",
       "configurePreset": "traditional-bgr"
+    },
+    {
+      "name": "traditional-hsv",
+      "configurePreset": "traditional-hsv"
     }
   ]
 }

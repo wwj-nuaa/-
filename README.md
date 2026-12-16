@@ -68,6 +68,8 @@ detector:
 
 YOLO 后端仍然从同一个 `detector.enemy_color` 获取敌方颜色。把训练模型中的类别号填入下方两个列表。空列表表示该颜色接收全部类别，仅适合模型本身已限定为单颜色目标。`YOLO_OPENCV_DNN` 使用 ONNX 路径，`YOLO_OPENVINO` 使用 XTYF 类似的 OpenVINO `.xml` 路径，权重 `.bin` 必须与它相邻。
 
+传统后端不读取 `yolo` 节点。[configs/infantry.yaml](configs/infantry.yaml) 中该节点目前已经注释掉；以后切回 YOLO 后端时再取消注释，并提供实际存在的模型文件。
+
 ```yaml
 yolo:
   model_path: models/armor.onnx
@@ -216,6 +218,22 @@ sudo usermod -aG dialout "$USER"
 ### 选择检测器并构建
 
 从仓库根目录执行。`INFANTRY_AIM_DETECTOR` 在配置时选择一个检测器后端；切换后必须重新配置 CMake。
+
+只使用传统视觉时可以直接使用无模型预设，不需要任何 ONNX/OpenVINO 模型文件：
+
+```bash
+# BGR 传统检测（无模型）
+cmake --preset traditional-bgr
+cmake --build --preset traditional-bgr
+
+# HSV 传统检测（无模型）
+cmake --preset traditional-hsv
+cmake --build --preset traditional-hsv
+```
+
+CMake 预设需要 CMake 3.21 及以上；更低版本请使用下面的手动命令。
+
+也可以手动指定构建目录和后端：
 
 ```bash
 # 默认，BGR 传统检测
@@ -430,6 +448,6 @@ python3 diagnostics/uart_rx.py /dev/gimbal --baud 115200 --seconds 5
 - `Release` 构建会移除断言，单测必须使用 `Debug`；新增源文件或测试目标后请重新配置 CMake，建议新建 `build-debug` 目录。
 - 直接运行 `config_test` 和 `detector_selection_test` 需要从项目根目录执行；使用 `ctest` 时工作目录已由 CMake 设置。
 - 可视化测试需要图形显示环境；无显示器的服务器请使用本机桌面或 `ssh -X`。
+- 启动时出现 `Can't read ONNX file` 表示当前构建选择了 YOLO 后端，但 `yolo.model_path` 指向的文件不存在或格式不符。仅使用传统视觉时按“选择检测器并构建”中的无模型预设重新配置并编译即可。
 - 使用 YOLO 后端时，先确认 `yolo.model_path`、输入尺寸和 `red_class_ids` / `blue_class_ids` 配置；目标选择器单测本身不依赖检测器后端。
 - 旧 YAML 没有 `selector` 节点时使用默认值；要调参请在配置中加入 `selector` 块，参数说明和调参流程见 [docs/target_selection_tuning.md](docs/target_selection_tuning.md)。
-

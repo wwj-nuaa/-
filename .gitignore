@@ -1,9 +1,13 @@
 # CMake and compiler output
 build/
+build-*/
 cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
 compile_commands.json
+
+# IDE workspace files
+.idea/
 
 # Camera capture and runtime output
 frame_*.ppm
